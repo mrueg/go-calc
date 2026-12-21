@@ -325,14 +325,16 @@ func uPfeSelect(name string, count int, vals []*Value) Value {
 		if zge31b(tn.num) {
 			mathError("sizeof(timeout) > 31 bytes")
 		}
-		tp = &unix.Timeval{Sec: int64(ztoi(tn.num))}
+		tv := unix.NsecToTimeval(int64(ztoi(tn.num)) * 1e9)
+		tp = &tv
 	default:
 		q2 := qint(qscale(tn, 20))
 		if zge31b(q2.num) {
 			mathError("sizeof(timeout as microseconds) > 31 bytes")
 		}
 		usec := int64(ztoi(q2.num))
-		tp = &unix.Timeval{Sec: usec / 1000000, Usec: usec % 1000000}
+		tv := unix.NsecToTimeval(usec * 1e3)
+		tp = &tv
 	}
 	r, err := unix.Select(ssz, &rds, &wts, &ers, tp)
 	if err != nil {
