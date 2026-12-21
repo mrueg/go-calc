@@ -1,0 +1,49 @@
+version: 2
+
+project_name: go-calc
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: calc
+    main: ./cmd/calc
+    binary: calc
+    env:
+      - CGO_ENABLED=0
+    # The port assumes a 64-bit C long, and uses Unix terminal and
+    # process interfaces.
+    goos:
+      - linux
+      - darwin
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: calc
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - COPYING
+      - COPYING-LGPL
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
+
+release:
+  prerelease: auto

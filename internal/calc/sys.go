@@ -56,7 +56,7 @@ var savedTermios = map[int]*unix.Termios{}
 func calcTty(fd int) bool {
 	orig, ok := savedTermios[fd]
 	if !ok {
-		t, err := unix.IoctlGetTermios(fd, unix.TCGETS)
+		t, err := unix.IoctlGetTermios(fd, ioctlGetTermios)
 		if err != nil {
 			if conf.calcDebug&CALCDBG_TTY != 0 {
 				printf("calc_tty: Cannot tcgetattr fd %d\n", fd)
@@ -70,7 +70,7 @@ func calcTty(fd int) bool {
 	cur.Iflag |= unix.ISTRIP
 	cur.Cc[unix.VMIN] = 1
 	cur.Cc[unix.VTIME] = 0
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &cur); err != nil {
+	if err := unix.IoctlSetTermios(fd, ioctlSetTermios, &cur); err != nil {
 		if conf.calcDebug&CALCDBG_TTY != 0 {
 			printf("calc_tty: Cannot tcsetattr fd %d\n", fd)
 		}
@@ -89,7 +89,7 @@ func origTty(fd int) bool {
 	if !ok {
 		return false
 	}
-	if unix.IoctlSetTermios(fd, unix.TCSETS, orig) != nil {
+	if unix.IoctlSetTermios(fd, ioctlSetTermios, orig) != nil {
 		return false
 	}
 	delete(savedTermios, fd)
