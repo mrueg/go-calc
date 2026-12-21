@@ -1,0 +1,163 @@
+package calc
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+)
+
+// The terminal line editor.  It provides cursor movement, editing and
+// history with the usual emacs-style keys, but not the configurable key
+// bindings of C calc.
+
+const histMax = 1000 // number of lines kept in the history file
+
+var (
+	histTerminal *term.Terminal
+	histLines    []string
+)
+
+// errInterrupt is returned by ttyReader when the interrupt character is
+// typed.
+var errInterrupt = errors.New("interrupt")
+
+// ttyReader reads the terminal and reports the interrupt character as
+// errInterrupt.  Input typed after it is discarded, as the terminal driver
+// does for an interrupt.
+type ttyReader struct{ r io.Reader }
+
+func (t ttyReader) Read(p []byte) (int, error) {
+	n, err := t.r.Read(p)
+	for i, c := range p[:n] {
+		if c == 3 {
+			if i > 0 {
+				histPendingInterrupt = true
+				return i, nil
+			}
+			return 0, errInterrupt
+		}
+	}
+	if histPendingInterrupt {
+		histPendingInterrupt = false
+		return 0, errInterrupt
+	}
+	return n, err
+}
+
+var histPendingInterrupt bool
+
+// histInit prepares the line editor and reads the history file.  Like C
+// calc, it keeps the terminal without echo and line buffering for the whole
+// session; interrupts still raise a signal while a calculation runs.
+func histInit(bindings string) {
+	if term.IsTerminal(0) && calcTty(0) {
+		histCanedit = true
+	}
+	if calcHistory == "" {
+		return
+	}
+	f, err := os.Open(calcHistory)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if sc.Text() != "" {
+			histLines = append(histLines, sc.Text())
+		}
+	}
+}
+
+func histInterrupt() {}
+
+// histCanedit is set while the terminal is in calc's mode.
+var histCanedit bool
+
+// histGetline reads a line from the terminal.  It returns the line with its
+// newline, or "" at end of file.
+func histGetline(prompt string) string {
+	stdout.flush()
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return plainGetline(prompt)
+	}
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return plainGetline(prompt)
+	}
+	defer term.Restore(fd, state)
+	if histTerminal == nil {
+		histTerminal = term.NewTerminal(struct {
+			io.Reader
+			io.Writer
+		}{ttyReader{os.Stdin}, os.Stdout}, "")
+		for _, l := range histLines {
+			histTerminal.History.Add(l)
+		}
+	}
+	histTerminal.SetPrompt(prompt)
+	histPendingInterrupt = false
+	line, err := histTerminal.ReadLine()
+	if err == errInterrupt {
+		// Start over with an empty line, and abort like an interrupt
+		// at the prompt does in C calc.
+		histTerminal = nil
+		term.Restore(fd, state)
+		calcInterrupt("\nABORT")
+	}
+	if err != nil {
+		return ""
+	}
+	return line + "\n"
+}
+
+// plainGetline reads a line from standard input without editing.
+func plainGetline(prompt string) string {
+	if prompt != "" {
+		os.Stdout.WriteString(prompt)
+	}
+	var b strings.Builder
+	for {
+		c := stdin.getc()
+		if c == EOF {
+			return b.String()
+		}
+		b.WriteByte(byte(c))
+		if c == '\n' {
+			return b.String()
+		}
+	}
+}
+
+// histSaveline remembers a line in the history.
+func histSaveline(line string) {
+	line = strings.TrimRight(line, "\n")
+	if line == "" {
+		return
+	}
+	if n := len(histLines); n > 0 && histLines[n-1] == line {
+		return
+	}
+	histLines = append(histLines, line)
+}
+
+// histTerm restores the terminal and writes the history file.
+func histTerm() {
+	if histCanedit {
+		origTty(0)
+		histCanedit = false
+	}
+	if calcHistory == "" || len(histLines) == 0 || !stdinTty {
+		return
+	}
+	lines := histLines[max(0, len(histLines)-histMax):]
+	if i := strings.LastIndexByte(calcHistory, '/'); i > 0 {
+		os.MkdirAll(calcHistory[:i], 0o700)
+	}
+	os.WriteFile(calcHistory, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+}

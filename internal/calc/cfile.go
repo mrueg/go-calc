@@ -1,0 +1,300 @@
+package calc
+
+import (
+	"bytes"
+	"errors"
+	"hash/fnv"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+	"syscall"
+)
+
+const EOF = -1
+
+// File is a buffered stream with the semantics of a C stdio FILE, which is
+// what the calc language exposes: a single position shared by reads and
+// writes, sticky end-of-file and error indicators, and unget.
+type File struct {
+	f        *os.File
+	rbuf     []byte // data read from f but not yet consumed
+	wbuf     []byte // data accepted but not yet written to f
+	store    []byte // backing storage for rbuf
+	eof      bool
+	err      error
+	unbuf    bool // write through immediately
+	linebuf  bool // flush after each newline
+	appendTo bool
+	mem      *bytes.Reader // contents of a read-only file in memory, used instead of f
+	memIno   uint64        // identifies an embedded file, for read -once
+}
+
+// embeddedFS holds the files installed below defaultSharedir, for use when
+// they are not installed.  It may be nil.
+var embeddedFS fs.FS
+
+// memFile returns a read-only File with the given contents.
+func memFile(b []byte) *File { return &File{mem: bytes.NewReader(b)} }
+
+func (fp *File) rawRead(p []byte) (int, error) {
+	if fp.mem != nil {
+		return fp.mem.Read(p)
+	}
+	return fp.f.Read(p)
+}
+
+func (fp *File) rawSeek(off int64, whence int) (int64, error) {
+	if fp.mem != nil {
+		return fp.mem.Seek(off, whence)
+	}
+	return fp.f.Seek(off, whence)
+}
+
+// stat returns information about the open file.
+func (fp *File) stat() (syscall.Stat_t, error) {
+	var st syscall.Stat_t
+	if fp.mem != nil {
+		st.Size = fp.mem.Size()
+		st.Dev = ^uint64(0)
+		st.Ino = fp.memIno
+		return st, nil
+	}
+	err := syscall.Fstat(fp.fd(), &st)
+	return st, err
+}
+
+func (fp *File) ferror() bool { return fp.err != nil }
+func (fp *File) feof() bool   { return fp.eof }
+
+const fileBufSize = 8192
+
+func newFile(f *os.File) *File { return &File{f: f} }
+
+var (
+	stdin  = newFile(os.Stdin)
+	stdout = newFile(os.Stdout)
+	stderr = &File{f: os.Stderr, unbuf: true}
+)
+
+func (fp *File) fd() int {
+	if fp.f == nil {
+		return -1
+	}
+	return int(fp.f.Fd())
+}
+
+func (fp *File) flush() error {
+	if len(fp.wbuf) == 0 {
+		return nil
+	}
+	if fp.f == nil {
+		fp.wbuf = fp.wbuf[:0]
+		fp.err = syscall.EBADF
+		return fp.err
+	}
+	_, err := fp.f.Write(fp.wbuf)
+	fp.wbuf = fp.wbuf[:0]
+	if err != nil {
+		fp.err = err
+		errno = errnoOf(err)
+	}
+	return err
+}
+
+// syncRead gives up any read-ahead so that the OS file position matches the
+// logical one.
+func (fp *File) syncRead() {
+	if len(fp.rbuf) > 0 {
+		_, _ = fp.rawSeek(-int64(len(fp.rbuf)), io.SeekCurrent)
+		fp.rbuf = nil
+	}
+}
+
+func (fp *File) write(b []byte) error {
+	if len(b) == 0 {
+		return nil
+	}
+	fp.syncRead()
+	fp.wbuf = append(fp.wbuf, b...)
+	if fp.unbuf || len(fp.wbuf) >= fileBufSize {
+		return fp.flush()
+	}
+	if fp.linebuf {
+		for _, c := range b {
+			if c == '\n' {
+				return fp.flush()
+			}
+		}
+	}
+	return nil
+}
+
+func (fp *File) puts(s string) error { return fp.write([]byte(s)) }
+func (fp *File) putc(c byte) error   { return fp.write([]byte{c}) }
+
+// getc returns the next byte or EOF.
+func (fp *File) getc() int {
+	if len(fp.rbuf) == 0 {
+		if fp.eof {
+			return EOF
+		}
+		if fp == stdin {
+			_ = stdout.flush()
+		}
+		_ = fp.flush()
+		if fp.store == nil {
+			fp.store = make([]byte, fileBufSize)
+		}
+		for {
+			n, err := fp.rawRead(fp.store)
+			if n > 0 {
+				fp.rbuf = fp.store[:n]
+				break
+			}
+			if errors.Is(err, syscall.EINTR) {
+				continue
+			}
+			if err == nil {
+				continue
+			}
+			if errors.Is(err, io.EOF) {
+				fp.eof = true
+			} else {
+				fp.err = err
+				errno = errnoOf(err)
+			}
+			return EOF
+		}
+	}
+	c := fp.rbuf[0]
+	fp.rbuf = fp.rbuf[1:]
+	return int(c)
+}
+
+// ungetc pushes one byte back in front of the unread data.
+func (fp *File) ungetc(c int) int {
+	if c == EOF {
+		return EOF
+	}
+	fp.rbuf = append([]byte{byte(c)}, fp.rbuf...)
+	fp.eof = false
+	return c
+}
+
+func (fp *File) seek(off int64, whence int) error {
+	if err := fp.flush(); err != nil {
+		return err
+	}
+	if whence == io.SeekCurrent {
+		off -= int64(len(fp.rbuf))
+	}
+	_, err := fp.rawSeek(off, whence)
+	if err == nil {
+		fp.rbuf = nil
+		fp.eof = false
+	} else {
+		errno = errnoOf(err)
+	}
+	return err
+}
+
+func (fp *File) tell() (int64, error) {
+	if len(fp.wbuf) > 0 && fp.appendTo {
+		_ = fp.flush()
+	}
+	p, err := fp.rawSeek(0, io.SeekCurrent)
+	if err != nil {
+		errno = errnoOf(err)
+		return -1, err
+	}
+	return p - int64(len(fp.rbuf)) + int64(len(fp.wbuf)), nil
+}
+
+func (fp *File) close() error {
+	err := fp.flush()
+	if fp.f == nil {
+		return err
+	}
+	if e := fp.f.Close(); err == nil {
+		err = e
+	}
+	return err
+}
+
+func (fp *File) clearerr() { fp.eof, fp.err = false, nil }
+
+// fopen opens a file with a C mode string.
+func fopen(name, mode string) (*File, error) {
+	if mode == "" {
+		return nil, syscall.EINVAL
+	}
+	plus := false
+	for i := 1; i < len(mode); i++ {
+		if mode[i] == '+' {
+			plus = true
+		}
+	}
+	var flags int
+	switch mode[0] {
+	case 'r':
+	case 'w':
+		flags = os.O_CREATE | os.O_TRUNC
+	case 'a':
+		flags = os.O_CREATE | os.O_APPEND
+	default:
+		return nil, syscall.EINVAL
+	}
+	switch {
+	case plus:
+		flags |= os.O_RDWR
+	case mode[0] == 'r':
+		flags |= os.O_RDONLY
+	default:
+		flags |= os.O_WRONLY
+	}
+	// Open with a plain system call: os.OpenFile would register the file
+	// with the runtime poller, which takes a descriptor of its own, and
+	// files would not get the descriptor numbers they get in C.
+	var f *os.File
+	fd, err := syscall.Open(name, flags|syscall.O_CLOEXEC, 0o666)
+	if err == nil {
+		f = os.NewFile(uintptr(fd), name)
+	} else {
+		err = &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	if err != nil {
+		if mode[0] == 'r' && !plus && embeddedFS != nil && strings.HasPrefix(name, defaultSharedir+"/") {
+			if b, e := fs.ReadFile(embeddedFS, strings.TrimPrefix(name, defaultSharedir+"/")); e == nil {
+				fp := memFile(b)
+				h := fnv.New64a()
+				h.Write([]byte(name))
+				fp.memIno = h.Sum64()
+				return fp, nil
+			}
+		}
+		errno = errnoOf(err)
+		return nil, err
+	}
+	fp := newFile(f)
+	fp.appendTo = mode[0] == 'a'
+	return fp, nil
+}
+
+// errno is the number of the last failed system call, as in C.
+var errno int
+
+// errnoOf extracts the system error number from an error.
+func errnoOf(err error) int {
+	var e syscall.Errno
+	if errors.As(err, &e) {
+		return int(e)
+	}
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, os.ErrClosed) {
+		return int(syscall.EBADF)
+	}
+	return int(syscall.EIO)
+}
