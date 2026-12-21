@@ -260,6 +260,8 @@ func libcalcCallMeLast() {
 	if !initDone {
 		return
 	}
+	// C's exit() writes out the buffers of all open files.
+	flushall()
 	stdout.flush()
 	histTerm()
 	initDone = false

@@ -54,6 +54,9 @@ func Main(args []string) (status int) {
 		}
 	}
 	if uFlag {
+		if !stdinClosed {
+			stdin.unbuf = true
+		}
 		stdout.unbuf = true
 	}
 	libcalcCallMeFirst()
@@ -222,6 +225,8 @@ func reopenTty() bool {
 		return false
 	}
 	stdin = reopenStdin(f)
+	// files(0) is the new standard input too, as freopen keeps the FILE.
+	files[FILEID_STDIN].fp = stdin
 	stdinTty = true
 	if conf.calcDebug&CALCDBG_TTY != 0 {
 		printf("main: stdin_tty is %d\n", b2i(stdinTty))
@@ -239,7 +244,11 @@ func intint(sig chan os.Signal) {
 		}
 		level := abortlevel.Load() + 1
 		if level >= ABORT_NOW {
-			stdout.flush()
+			// Exit even if the calculation is blocked writing to stdout.
+			if stdout.wmu.TryLock() {
+				_ = stdout.flushLocked()
+				stdout.wmu.Unlock()
+			}
 			fmt.Fprintf(os.Stderr, "\nABORT\n\n")
 			histTerm()
 			os.Exit(1)
@@ -351,7 +360,7 @@ func parseArgs(argv []string) (string, bool) {
 						}
 						cp = argv[index]
 					}
-					if cp[0] < '0' || cp[0] > '7' {
+					if c := at(cp, 0); c < '0' || c > '7' {
 						die(3, "%s: unknown -m arg\n", program)
 					}
 					m := cp[0] - '0'
@@ -419,12 +428,14 @@ func parseArgs(argv []string) (string, bool) {
 					if nextcp(haveendstr) {
 						die(14, "-f expects filename\n")
 					}
-					if cp[0] == ';' {
+					if at(cp, 0) == ';' {
 						die(15, "-f expects filename\n")
 					}
 					havearg = true
 					cmd := "read "
-					if strings.HasPrefix(cp, "-once") && (len(cp) == 5 || cp[5] == ' ') {
+					// C compares the terminating NUL too, so only the
+					// word "-once" by itself is the option.
+					if cp == "-once" {
 						cp = cp[5:]
 						haveendstr = cp == ""
 						cmd += "-once "
@@ -475,7 +486,15 @@ func parseArgs(argv []string) (string, bool) {
 			cp = argv[index]
 		}
 	}
-	s := strings.Join(cmds, " ")
+	// As in C, a space separates a word from the command text before it
+	// only if there is any: empty words add nothing.
+	s := ""
+	for _, c := range cmds {
+		if s != "" {
+			s += " "
+		}
+		s += c
+	}
 	if len(s) > MAXCMD {
 		die(22, "%s: commands too long\n", program)
 	}

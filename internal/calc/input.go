@@ -76,8 +76,11 @@ func opensearchfile(name, pathlist, extension string, rdOnce bool) int {
 	if i < 0 {
 		return i
 	}
-	var st syscall.Stat_t
-	if err := syscall.Fstat(cip.fp.fd(), &st); err != nil {
+	// stat handles the files embedded in the binary, which have no file
+	// descriptor.
+	st, err := cip.fp.stat()
+	if err != nil {
+		closeinput()
 		return -4
 	}
 	if rdOnce && isinoderead(&st) >= 0 {

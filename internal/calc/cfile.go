@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -28,6 +29,10 @@ type File struct {
 	appendTo bool
 	mem      *bytes.Reader // contents of a read-only file in memory, used instead of f
 	memIno   uint64        // identifies an embedded file, for read -once
+
+	// wmu guards wbuf: the interrupt handler writes its messages to
+	// stdout from a goroutine of its own.
+	wmu sync.Mutex
 }
 
 // embeddedFS holds the files installed below defaultSharedir, for use when
@@ -85,6 +90,12 @@ func (fp *File) fd() int {
 }
 
 func (fp *File) flush() error {
+	fp.wmu.Lock()
+	defer fp.wmu.Unlock()
+	return fp.flushLocked()
+}
+
+func (fp *File) flushLocked() error {
 	if len(fp.wbuf) == 0 {
 		return nil
 	}
@@ -116,14 +127,16 @@ func (fp *File) write(b []byte) error {
 		return nil
 	}
 	fp.syncRead()
+	fp.wmu.Lock()
+	defer fp.wmu.Unlock()
 	fp.wbuf = append(fp.wbuf, b...)
 	if fp.unbuf || len(fp.wbuf) >= fileBufSize {
-		return fp.flush()
+		return fp.flushLocked()
 	}
 	if fp.linebuf {
 		for _, c := range b {
 			if c == '\n' {
-				return fp.flush()
+				return fp.flushLocked()
 			}
 		}
 	}
@@ -146,8 +159,14 @@ func (fp *File) getc() int {
 		if fp.store == nil {
 			fp.store = make([]byte, fileBufSize)
 		}
+		buf := fp.store
+		if fp.unbuf {
+			// Read no more than is used, so that other processes
+			// sharing the file find the rest, as with setbuf(fp, NULL).
+			buf = buf[:1]
+		}
 		for {
-			n, err := fp.rawRead(fp.store)
+			n, err := fp.rawRead(buf)
 			if n > 0 {
 				fp.rbuf = fp.store[:n]
 				break
@@ -256,6 +275,11 @@ func fopen(name, mode string) (*File, error) {
 	// Open with a plain system call: os.OpenFile would register the file
 	// with the runtime poller, which takes a descriptor of its own, and
 	// files would not get the descriptor numbers they get in C.
+	if embeddedFirst && mode[0] == 'r' && !plus {
+		if fp := openEmbedded(name); fp != nil {
+			return fp, nil
+		}
+	}
 	var f *os.File
 	fd, err := syscall.Open(name, flags|syscall.O_CLOEXEC, 0o666)
 	if err == nil {
@@ -264,12 +288,8 @@ func fopen(name, mode string) (*File, error) {
 		err = &os.PathError{Op: "open", Path: name, Err: err}
 	}
 	if err != nil {
-		if mode[0] == 'r' && !plus && embeddedFS != nil && strings.HasPrefix(name, defaultSharedir+"/") {
-			if b, e := fs.ReadFile(embeddedFS, strings.TrimPrefix(name, defaultSharedir+"/")); e == nil {
-				fp := memFile(b)
-				h := fnv.New64a()
-				h.Write([]byte(name))
-				fp.memIno = h.Sum64()
+		if mode[0] == 'r' && !plus {
+			if fp := openEmbedded(name); fp != nil {
 				return fp, nil
 			}
 		}
@@ -279,6 +299,29 @@ func fopen(name, mode string) (*File, error) {
 	fp := newFile(f)
 	fp.appendTo = mode[0] == 'a'
 	return fp, nil
+}
+
+// embeddedFirst makes calc use its embedded copy of a file below
+// defaultSharedir even when the file exists on disk.  It is set by the
+// environment variable GOCALC_EMBEDDED, so that the files of another
+// installed calc do not take their place, for example in tests.
+var embeddedFirst = os.Getenv("GOCALC_EMBEDDED") != ""
+
+// openEmbedded opens the embedded copy of a file below defaultSharedir, or
+// returns nil if there is none.
+func openEmbedded(name string) *File {
+	if embeddedFS == nil || !strings.HasPrefix(name, defaultSharedir+"/") {
+		return nil
+	}
+	b, err := fs.ReadFile(embeddedFS, strings.TrimPrefix(name, defaultSharedir+"/"))
+	if err != nil {
+		return nil
+	}
+	fp := memFile(b)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(name))
+	fp.memIno = h.Sum64()
+	return fp
 }
 
 // errno is the number of the last failed system call, as in C.

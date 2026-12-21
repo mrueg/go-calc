@@ -10,11 +10,25 @@ type Value struct {
 	p        any
 }
 
-func (v *Value) vInt() int           { return v.i }
-func (v *Value) vFile() int          { return v.i }
-func (v *Value) vNum() *Number       { x, _ := v.p.(*Number); return x }
-func (v *Value) vCom() *Complex      { x, _ := v.p.(*Complex); return x }
-func (v *Value) vAddr() *Value       { x, _ := v.p.(*Value); return x }
+func (v *Value) vInt() int      { return v.i }
+func (v *Value) vFile() int     { return v.i }
+func (v *Value) vNum() *Number  { x, _ := v.p.(*Number); return x }
+func (v *Value) vCom() *Complex { x, _ := v.p.(*Complex); return x }
+func (v *Value) vAddr() *Value  { x, _ := v.p.(*Value); return x }
+
+// isNilNumber reports whether the number in v is missing, whether v holds a
+// real or a complex number.  It stands for C's test of v_num or v_com
+// against NULL, which share a union.
+func (v *Value) isNilNumber() bool {
+	switch x := v.p.(type) {
+	case *Number:
+		return x == nil
+	case *Complex:
+		return x == nil
+	}
+	return v.p == nil
+}
+
 func (v *Value) vStr() *String       { x, _ := v.p.(*String); return x }
 func (v *Value) vMat() *Matrix       { x, _ := v.p.(*Matrix); return x }
 func (v *Value) vList() *List        { x, _ := v.p.(*List); return x }

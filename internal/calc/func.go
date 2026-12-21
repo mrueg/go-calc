@@ -2339,7 +2339,7 @@ func fAsin(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ASIN_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ASIN_3)
 	}
 	if result.vType == V_COM && cisreal(result.vCom()) {
@@ -2376,7 +2376,7 @@ func fAcos(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ACOS_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ACOS_3)
 	}
 	if result.vType == V_COM && cisreal(result.vCom()) {
@@ -2416,7 +2416,7 @@ func fAsec(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ASEC_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ASEC_3)
 	}
 	if result.vType == V_COM {
@@ -2458,7 +2458,7 @@ func fAcsc(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ACSC_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ACSC_3)
 	}
 	if result.vType == V_COM {
@@ -2529,7 +2529,7 @@ func fAcosh(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ACOSH_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ACOSH_3)
 	}
 	if result.vType == V_COM && cisreal(result.vCom()) {
@@ -2566,7 +2566,7 @@ func fAtanh(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ATANH_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ATANH_3)
 	}
 	if result.vType == V_COM {
@@ -2605,7 +2605,7 @@ func fAcoth(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ACOTH_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ACOTH_3)
 	}
 	if result.vType == V_COM {
@@ -2647,7 +2647,7 @@ func fAsech(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ASECH_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ASECH_3)
 	}
 	if result.vType == V_COM {
@@ -2689,7 +2689,7 @@ func fAcsch(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_ACSCH_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_ACSCH_3)
 	}
 	if result.vType == V_COM {
@@ -2728,7 +2728,7 @@ func fGd(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_GD_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_GD_3)
 	}
 	if cisreal(result.vCom()) {
@@ -2765,7 +2765,7 @@ func fAgd(count int, vals []*Value) Value {
 	default:
 		return errorValue(E_AGD_2)
 	}
-	if result.vCom() == nil {
+	if result.isNilNumber() {
 		return errorValue(E_AGD_3)
 	}
 	if cisreal(result.vCom()) {
