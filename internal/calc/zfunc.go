@@ -232,7 +232,8 @@ func zgcd(z1, z2 zvalue) zvalue {
 		return one
 	}
 	checkAbort()
-	return new(big.Int).GCD(nil, nil, zabs(z1), zabs(z2))
+	// GCD takes negative arguments and returns a non-negative result.
+	return new(big.Int).GCD(nil, nil, z1, z2)
 }
 
 // zlcm returns a least common multiple.
@@ -335,11 +336,19 @@ func zfacrem(z1, z2 zvalue, rem *zvalue) int {
 		*rem = zshift(z1, -count*low)
 		return count
 	}
+	// z1 and z2 are positive here, so a plain quotient and remainder
+	// do what zdiv does, and the remainder can be reused.
+	r := new(big.Int)
+	quo := func(z, d zvalue) (zvalue, bool) {
+		checkAbort()
+		q, _ := new(big.Int).QuoRem(z, d, r)
+		return q, r.Sign() == 0
+	}
 	count := 0
 	squares := []zvalue{z2}
 	for i := 0; ; i++ {
-		var q, r zvalue
-		if zdiv(z1, squares[i], &q, &r, 0) != 0 {
+		q, exact := quo(z1, squares[i])
+		if !exact {
 			break
 		}
 		z1 = q
@@ -351,8 +360,8 @@ func zfacrem(z1, z2 zvalue, rem *zvalue) int {
 	}
 	for i := len(squares) - 1; i >= 0; i-- {
 		for zrel(z1, squares[i]) >= 0 {
-			var q, r zvalue
-			if zdiv(z1, squares[i], &q, &r, 0) != 0 {
+			q, exact := quo(z1, squares[i])
+			if !exact {
 				break
 			}
 			z1 = q

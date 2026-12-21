@@ -205,9 +205,23 @@ func (fp *File) ungetc(c int) int {
 	if c == EOF {
 		return EOF
 	}
-	fp.rbuf = append([]byte{byte(c)}, fp.rbuf...)
+	// Step back into the buffer the byte came from if there is room, so
+	// that ungetc does not copy all the data read ahead.
+	if start := len(fp.store) - cap(fp.rbuf); start > 0 && fp.inStore() {
+		fp.store[start-1] = byte(c)
+		fp.rbuf = fp.store[start-1 : start+len(fp.rbuf)]
+	} else {
+		fp.rbuf = append([]byte{byte(c)}, fp.rbuf...)
+	}
 	fp.eof = false
 	return c
+}
+
+// inStore tells whether rbuf is a part of store reaching to its end, as it
+// is after getc filled it.
+func (fp *File) inStore() bool {
+	c := cap(fp.rbuf)
+	return c > 0 && c <= len(fp.store) && &fp.rbuf[:c][c-1] == &fp.store[len(fp.store)-1]
 }
 
 func (fp *File) seek(off int64, whence int) error {
