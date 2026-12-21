@@ -1525,7 +1525,7 @@ func getreference() int {
 		scanerror(T_NULL, "&& used as prefix operator")
 		fallthrough
 	case T_AND:
-		typ = getreference()
+		getreference()
 		addop(OP_PTR)
 		typ = EXPR_RVALUE
 	case T_MULT:
@@ -1577,7 +1577,7 @@ func getincdecexpr() int {
 	}
 	if tok == T_NOT {
 		addopfunction(OP_CALL, getbuiltinfunc("fact"), 1)
-		tok = gettoken()
+		gettoken()
 		typ = EXPR_RVALUE
 	}
 	rescantoken()
@@ -1919,7 +1919,9 @@ func getmatargs() {
 	}
 	if gettoken() == T_LEFTBRACKET {
 		getopassignment()
-		if gettoken() != T_RIGHTBRACKET || gettoken() != T_RIGHTBRACKET {
+		// The second closing bracket of "[[" ... "]]" is read only
+		// if the first one is there.
+		if tok := gettoken(); tok != T_RIGHTBRACKET || gettoken() != T_RIGHTBRACKET {
 			scanerror(T_NULL, "Bad fast index usage")
 			return
 		}
@@ -1970,7 +1972,6 @@ func getid(buf *string) bool {
 	typ := gettoken()
 	if iskeyword(typ) {
 		scanerror(T_NULL, "Reserved keyword used as symbol name")
-		typ = T_SYMBOL
 		*buf = ""
 		return false
 	}
@@ -2174,7 +2175,6 @@ func doChangedir() {
 }
 
 func isrvalue(x int) bool  { return x&EXPR_RVALUE != 0 }
-func isconst(x int) bool   { return x&EXPR_CONST != 0 }
 func isassign(x int) bool  { return x&EXPR_ASSIGN != 0 }
 func islvalue(x int) bool  { return x&EXPR_RVALUE == 0 }
 func iskeyword(n int) bool { return n > 100 }

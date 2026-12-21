@@ -449,10 +449,8 @@ func parseArgs(argv []string) (string, bool) {
 					}
 					cp = strings.TrimPrefix(cp, ";")
 					cmds = append(cmds, cmd+";")
-					sFlag = true
 					maxindex = index + 1
 				case 's':
-					sFlag = true
 					maxindex = index + 1
 				default:
 					eprintf("Illegal option -%c\n", c)
@@ -491,7 +489,7 @@ var cmdbuf string
 // reopenStdin makes f the standard input, on descriptor 0 like freopen(3).
 func reopenStdin(f *os.File) *File {
 	if unix.Dup2(int(f.Fd()), 0) == nil {
-		f.Close()
+		_ = f.Close()
 		return newFile(os.Stdin)
 	}
 	return newFile(f)

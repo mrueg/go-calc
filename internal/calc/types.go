@@ -135,7 +135,6 @@ type Object struct {
 
 // Global is a global or static variable.
 type Global struct {
-	gLen       int
 	gFilescope int
 	gFuncscope int
 	gName      string
@@ -146,14 +145,12 @@ type Global struct {
 // Func is a compiled function.  Pointer operands of opcodes are stored in
 // fPtrs, with the opcode stream holding the index.
 type Func struct {
-	fNext        *Func
-	fOpcodecount int
-	fLocalcount  int
-	fParamcount  int
-	fName        string
-	fSavedvalue  Value
-	fOpcodes     []int
-	fPtrs        []any
+	fLocalcount int
+	fParamcount int
+	fName       string
+	fSavedvalue Value
+	fOpcodes    []int
+	fPtrs       []any
 }
 
 // Label is a jump target during compilation.

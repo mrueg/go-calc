@@ -75,8 +75,6 @@ func hashInit(typ int, state *Hash) *Hash {
 	return nil
 }
 
-func hashFree(state *Hash) {}
-
 func hashCopy(state *Hash) *Hash {
 	n := *state
 	return &n
@@ -308,7 +306,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 		r := value.vRandom()
 		state = hashInt(typ, r.seeded, state)
 		state = hashInt(typ, r.bits, state)
-		state.update(state, binary.LittleEndian.AppendUint32(nil, uint32(r.buffer)))
+		state.update(state, binary.LittleEndian.AppendUint32(nil, r.buffer))
 		state = hashZvalue(typ, r.r, state)
 		state = hashZvalue(typ, r.n, state)
 		state.bytes = false

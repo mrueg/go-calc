@@ -454,7 +454,6 @@ func builtinfunc(index int, argcount int, stck *Value) Value {
 	}
 	if bp.flags&FE != 0 && argcount < bp.maxargs {
 		numargs = append(numargs, conf.epsilon)
-		argcount++
 	}
 	switch f := bp.numfunc.(type) {
 	case func() *Number:

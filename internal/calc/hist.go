@@ -64,7 +64,7 @@ func histInit(bindings string) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		if sc.Text() != "" {
@@ -90,7 +90,7 @@ func histGetline(prompt string) string {
 	if err != nil {
 		return plainGetline(prompt)
 	}
-	defer term.Restore(fd, state)
+	defer func() { _ = term.Restore(fd, state) }()
 	if histTerminal == nil {
 		histTerminal = term.NewTerminal(struct {
 			io.Reader
@@ -107,7 +107,7 @@ func histGetline(prompt string) string {
 		// Start over with an empty line, and abort like an interrupt
 		// at the prompt does in C calc.
 		histTerminal = nil
-		term.Restore(fd, state)
+		_ = term.Restore(fd, state)
 		calcInterrupt("\nABORT")
 	}
 	if err != nil {
@@ -119,7 +119,7 @@ func histGetline(prompt string) string {
 // plainGetline reads a line from standard input without editing.
 func plainGetline(prompt string) string {
 	if prompt != "" {
-		os.Stdout.WriteString(prompt)
+		_, _ = os.Stdout.WriteString(prompt)
 	}
 	var b strings.Builder
 	for {
@@ -157,7 +157,7 @@ func histTerm() {
 	}
 	lines := histLines[max(0, len(histLines)-histMax):]
 	if i := strings.LastIndexByte(calcHistory, '/'); i > 0 {
-		os.MkdirAll(calcHistory[:i], 0o700)
+		_ = os.MkdirAll(calcHistory[:i], 0o700)
 	}
-	os.WriteFile(calcHistory, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	_ = os.WriteFile(calcHistory, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }

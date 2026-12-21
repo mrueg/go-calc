@@ -337,8 +337,6 @@ func randcopy(state *Rand) *Rand {
 	return &r
 }
 
-func randfree(state *Rand) {}
-
 // randcmp reports whether two states differ.  An unseeded state equals the
 // initial state.
 func randcmp(s1, s2 *Rand) bool {

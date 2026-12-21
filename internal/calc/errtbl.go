@@ -1290,7 +1290,7 @@ func errsym2Errnum(errsym string) int {
 			return NULL_ERRNUM
 		}
 		n := 0
-		fmt.Sscan(rest, &n)
+		_, _ = fmt.Sscan(rest, &n)
 		if !isValidErrnum(n) {
 			return NULL_ERRNUM
 		}
@@ -1352,12 +1352,4 @@ func strerror(errnum int) string {
 		return fmt.Sprintf("Unknown error %d", errnum)
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func errsym2Errmsg(errsym string) string {
-	errnum := errsym2Errnum(errsym)
-	if !isValidErrnum(errnum) {
-		return ""
-	}
-	return errnum2Errmsg(errnum)
 }

@@ -102,8 +102,7 @@ func cSqrt(c *Complex, epsilon *Number, R int) *Complex {
 		r.imag = qsqrt(ntmp, epsilon, R)
 		return r
 	}
-	up2 = 0
-	up1 := up2
+	var up1 int
 	sign := b2i((R & 64) != 0)
 	imsign := b2i(zisneg(c.imag.num))
 	es := qsquare(epsilon)

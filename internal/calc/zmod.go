@@ -10,43 +10,6 @@ func zsquaremod(z1, z2 zvalue) zvalue {
 	return new(big.Int).Mod(zsquare(z1), z2)
 }
 
-// zminmod returns the value congruent to z1 modulo z2 with the smallest
-// magnitude; the sign of a tie follows the C implementation.
-func zminmod(z1, z2 zvalue) zvalue {
-	if !zispos(z2) {
-		mathError("Mod of non-positive integer")
-	}
-	if ziszero(z1) || zisunit(z2) {
-		return zero
-	}
-	if zistwo(z2) {
-		return itoz(int(z1.Bit(0)))
-	}
-	neg := zisneg(z1)
-	tmp1 := zabs(z1)
-	switch cv := zrel(tmp1, z2); {
-	case cv == 0:
-		return zero
-	case cv > 0:
-		tmp1 = new(big.Int).Mod(z1, z2)
-		neg = false
-	}
-	tmp2 := zsub(z2, tmp1)
-	cv := zrel(tmp1, tmp2)
-	if cv < 0 {
-		return zsetsign(tmp1, neg)
-	}
-	return zsetsign(tmp2, cv > 0 && !neg)
-}
-
-// zcmpmod reports whether z1 and z2 differ modulo z3.
-func zcmpmod(z1, z2, z3 zvalue) bool {
-	if !zispos(z3) {
-		mathError("Non-positive modulus in zcmpmod")
-	}
-	return !zdivides(zsub(z1, z2), z3)
-}
-
 // zpowermod computes z1^z2 mod z3.
 func zpowermod(z1, z2, z3 zvalue) zvalue {
 	if !zispos(z3) {

@@ -655,15 +655,6 @@ func listalloc() *List {
 	return lp
 }
 
-// listfree: Free a list header, along with all of its list elements.
-func listfree(lp *List) {
-	for postDec(&lp.lCount) > 0 {
-		ep := lp.lFirst
-		lp.lFirst = ep.eNext
-		elemfree(ep)
-	}
-}
-
 // listprint: Print out a list along with the specified number of its elements.
 // The elements are printed out in shortened form.
 func listprint(lp *List, maxPrint int) {

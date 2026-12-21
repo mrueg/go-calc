@@ -115,43 +115,6 @@ func qprintnum(q *Number, outmode int, outdigits int) {
 	}
 }
 
-func qprintfe(q *Number, width int, precision int) {
-	var q2 Number
-	var num zvalue
-	var tenpow zvalue
-	var tmp zvalue
-	if qiszero(q) {
-		mathStr("0.0")
-		return
-	}
-	num = q.num
-	zden := q.den
-	num = zabs(num)
-	exponent := zdigits(num) - zdigits(zden)
-	if exponent > 0 {
-		tenpow = ztenpow(exponent)
-		tmp = zmul(zden, tenpow)
-		zden = tmp
-	}
-	if exponent < 0 {
-		tenpow = ztenpow(-exponent)
-		tmp = zmul(num, tenpow)
-		num = tmp
-	}
-	if zrel(num, zden) < 0 {
-		tmp = zmuli(num, 10)
-		num = tmp
-		exponent--
-	}
-	q2.num = num
-	q2.den = zden
-	q2.num = zsetsign(q2.num, zisneg(q.num))
-	qprintff(&q2, 0, precision)
-	if exponent != 0 {
-		mathFmt("e%d", exponent)
-	}
-}
-
 // qprintfr: Print a number in rational representation.
 // Example: 397/37
 func qprintfr(q *Number, width int, force bool) {

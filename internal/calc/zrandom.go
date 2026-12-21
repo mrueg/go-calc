@@ -255,17 +255,6 @@ func zrandomrange(low, beyond zvalue) zvalue {
 	return zadd(rval, low)
 }
 
-// irandom returns a random integer in [0, s).
-func irandom(s int) int {
-	if s <= 0 {
-		mathError("Non-positive argument for irandom()")
-	}
-	if s == 1 {
-		return 0
-	}
-	return ztoi(zrandomrange(zero, itoz(s)))
-}
-
 func randomcopy(state *Random) *Random {
 	if state == nil {
 		mathError("randomcopy: state NULL")
@@ -273,8 +262,6 @@ func randomcopy(state *Random) *Random {
 	r := *state
 	return &r
 }
-
-func randomfree(state *Random) {}
 
 // randomcmp reports whether two states differ.  Like C calc, it reports a
 // difference in the residue and modulus only if both differ.
@@ -300,9 +287,3 @@ func randomcmp(s1, s2 *Random) bool {
 }
 
 func randomprint(state *Random, flags int) { mathStr("RANDOM state") }
-
-func randomLibcalcCleanup() {
-	if blumInitialized && blum.seeded != 0 {
-		blum = Random{}
-	}
-}

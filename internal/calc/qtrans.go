@@ -659,7 +659,7 @@ func qexprel(q *Number, bitnum int) *Number {
 		ztmp1 = zmul(term, X)
 		ztmp2 := zshift(ztmp1, -m)
 		zdivi(ztmp2, preInc(&d), &term)
-		if !(!ziszero(term)) {
+		if ziszero(term) {
 			break
 		}
 	}
@@ -832,45 +832,6 @@ func qlog2(q *Number, epsilon *Number) *Number {
 		ln2 = qln(qtwo, ln2Epsilon)
 	}
 	ret = qqdiv(lnQ, ln2)
-	return ret
-}
-
-// qlogn: Calculate the base n logarithm
-//
-//	logn(q, n) = ln(q) / ln(n)
-func qlogn(q *Number, n *Number, epsilon *Number) *Number {
-	needNewLnN := b2i(true)
-	if qiszero(q) {
-		mathError("log base n of 0")
-	}
-	if qiszero(epsilon) {
-		mathError("Zero epsilon value for logn")
-	}
-	if qiszero(n) {
-		mathError("invalid logarithm base of 0 for logn")
-	}
-	if qisone(n) {
-		mathError("invalid logarithm base of 1 for logn")
-	}
-	ret := qalloc()
-	if qispowerof2(q, &ret) {
-		return ret
-	}
-	lnQ := qln(q, epsilon)
-	if qiszero(lnQ) {
-		return lnQ
-	}
-	if lnNEpsilon == nil {
-		lnNEpsilon = qcopy(epsilon)
-	} else if qcmp(lnNEpsilon, epsilon) {
-		lnNEpsilon = qcopy(epsilon)
-	} else if lnN != nil {
-		needNewLnN = b2i(false)
-	}
-	if needNewLnN != 0 {
-		lnN = qln(qtwo, lnNEpsilon)
-	}
-	ret = qqdiv(lnQ, lnN)
 	return ret
 }
 
@@ -1329,28 +1290,6 @@ func qaversinOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qaversin: non-complex inverse versed trigonometric sine
-//
-// This uses the formula:
-//
-//	aversin(x) = acos(1 - x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qaversin(q *Number, epsilon *Number) *Number {
-	res := qaversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cosine for aversin")
-	}
-	return res
-}
-
 // qcoversin: coversed trigonometric sine
 //
 // This uses the formula:
@@ -1404,28 +1343,6 @@ func qacoversinOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qacoversin: non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	acoversin(x) = asin(1 - x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qacoversin(q *Number, epsilon *Number) *Number {
-	res := qacoversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse sine for acoversin")
-	}
-	return res
-}
-
 // qvercos: versed trigonometric cosine
 //
 // This uses the formula:
@@ -1471,28 +1388,6 @@ func qavercosOrNULL(q *Number, epsilon *Number) *Number {
 	res := qacos(qtmp, epsilon)
 	if res == nil {
 		return nil
-	}
-	return res
-}
-
-// qavercos: non-complex inverse versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	avercos(x) = acos(x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qavercos(q *Number, epsilon *Number) *Number {
-	res := qavercosOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cosine for avercos")
 	}
 	return res
 }
@@ -1550,28 +1445,6 @@ func qacovercosOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qacovercos: non-complex inverse coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	acovercos(x) = asin(x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qacovercos(q *Number, epsilon *Number) *Number {
-	res := qacovercosOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse sine for acovercos")
-	}
-	return res
-}
-
 // qhaversin: half versed trigonometric sine
 //
 // This uses the formula:
@@ -1618,28 +1491,6 @@ func qahaversinOrNULL(q *Number, epsilon *Number) *Number {
 	res := qacos(qtmp, epsilon)
 	if res == nil {
 		return nil
-	}
-	return res
-}
-
-// qahaversin: non-complex inverse half versed trigonometric sine
-//
-// This uses the formula:
-//
-//	ahaversin(x) = acos(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qahaversin(q *Number, epsilon *Number) *Number {
-	res := qahaversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cosine for ahaversin")
 	}
 	return res
 }
@@ -1697,28 +1548,6 @@ func qahacoversinOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qahacoversin: non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	ahacoversin(x) = asin(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qahacoversin(q *Number, epsilon *Number) *Number {
-	res := qahacoversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse sine for ahacoversin")
-	}
-	return res
-}
-
 // qhavercos: half versed trigonometric cosine
 //
 // This uses the formula:
@@ -1765,28 +1594,6 @@ func qahavercosOrNULL(q *Number, epsilon *Number) *Number {
 	res := qacos(qtmp, epsilon)
 	if res == nil {
 		return nil
-	}
-	return res
-}
-
-// qahavercos: non-complex inverse half versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	ahavercos(x) = acos(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qahavercos(q *Number, epsilon *Number) *Number {
-	res := qahaversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cocosine for ahavercos")
 	}
 	return res
 }
@@ -1844,28 +1651,6 @@ func qahacovercosOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qahacovercos: non-complex inverse half coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	ahacovercos(x) = acos(2*x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qahacovercos(q *Number, epsilon *Number) *Number {
-	res := qahacoversinOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cosine for ahacovercos")
-	}
-	return res
-}
-
 // qexsec: exterior trigonometric secant
 //
 // This uses the formula:
@@ -1911,28 +1696,6 @@ func qaexsecOrNULL(q *Number, epsilon *Number) *Number {
 	res := qasec(qtmp, epsilon)
 	if res == nil {
 		return nil
-	}
-	return res
-}
-
-// qaexsec: non-complex inverse versed trigonometric sine
-//
-// This uses the formula:
-//
-//	aexsec(x) = asec(x + 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qaexsec(q *Number, epsilon *Number) *Number {
-	res := qaexsecOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse cosine for aexsec")
 	}
 	return res
 }
@@ -1990,28 +1753,6 @@ func qaexcscOrNULL(q *Number, epsilon *Number) *Number {
 	return res
 }
 
-// qaexcsc: non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	aexcsc(x) = acsc(x + 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qaexcsc(q *Number, epsilon *Number) *Number {
-	res := qaexcscOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse sine for aexcsc")
-	}
-	return res
-}
-
 // qcrd: trigonometric chord of a unit circle
 //
 // This uses the formula:
@@ -2064,28 +1805,6 @@ func qacrdOrNULL(q *Number, epsilon *Number) *Number {
 		return nil
 	}
 	res := qmuli(qtmp, 2)
-	return res
-}
-
-// qacrd: non-complex inverse trigonometric chord of a unit circle
-//
-// This uses the formula:
-//
-//	acrd(x) = 2 * asin(x / 2)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qacrd(q *Number, epsilon *Number) *Number {
-	res := qacrdOrNULL(q, epsilon)
-	if res == nil {
-		mathError("cannot compute inverse sine for acrd")
-	}
 	return res
 }
 

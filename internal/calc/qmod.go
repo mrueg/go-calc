@@ -107,21 +107,6 @@ func qquomod(q1 *Number, q2 *Number, quo **Number, mod **Number, rnd int) bool {
 	return !qiszero(qm)
 }
 
-// qcmpmod: Return whether or not two integers are congruent modulo a third integer.
-// Returns true if the numbers are not congruent, and false if they are.
-func qcmpmod(q1 *Number, q2 *Number, q3 *Number) bool {
-	if qisneg(q3) || qiszero(q3) {
-		mathError("Non-positive modulus")
-	}
-	if qisfrac(q1) || qisfrac(q2) || qisfrac(q3) {
-		mathError("Non-integers for qcmpmod")
-	}
-	if q1 == q2 {
-		return false
-	}
-	return zcmpmod(q1.num, q2.num, q3.num)
-}
-
 // qredcin: Convert an integer into REDC format for use in faster modular arithmetic.
 // The number can be negative or out of modulus range.
 //

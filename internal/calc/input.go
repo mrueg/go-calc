@@ -182,14 +182,6 @@ func openfile(name string) int {
 	return pushinput(&input{fp: fp, name: name})
 }
 
-// curstream returns the file being read, nil if it is not a file.
-func curstream() *File {
-	if cip == nil {
-		return nil
-	}
-	return cip.fp
-}
-
 // openstring starts reading commands from a string.
 func openstring(str string) int {
 	return pushinput(&input{str: []byte(str), isStr: true})
@@ -386,7 +378,7 @@ func runrcfiles() {
 
 func isinoderead(st *syscall.Stat_t) int {
 	for i, r := range readset {
-		if r.dev == uint64(st.Dev) && r.ino == uint64(st.Ino) {
+		if r.dev == uint64(st.Dev) && r.ino == uint64(st.Ino) { //nolint:unconvert // the field type depends on the architecture
 			return i
 		}
 	}
@@ -394,7 +386,7 @@ func isinoderead(st *syscall.Stat_t) int {
 }
 
 func addreadset(name, path string, st *syscall.Stat_t) {
-	e := readEntry{name, path, uint64(st.Dev), uint64(st.Ino)}
+	e := readEntry{name, path, uint64(st.Dev), uint64(st.Ino)} //nolint:unconvert // the field type depends on the architecture
 	if i := isinoderead(st); i >= 0 {
 		readset[i] = e
 		return

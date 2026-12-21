@@ -28,7 +28,6 @@ type FileIO struct {
 	reading   bool   // open for reading
 	writing   bool   // open for writing
 	appending bool   // open for appending
-	binary    bool   // binary mode
 	action    byte   // 'r' or 'w' for the last action, 0 if none
 	mode      string // mode the file was opened with
 }
@@ -47,8 +46,8 @@ func fileInit() {
 	files[2] = FileIO{id: FILEID_STDERR, fp: stderr, name: "(stderr)", writing: true, action: 'w', mode: "w"}
 	for i := 0; i < 3; i++ {
 		if st, err := files[i].fp.stat(); err == nil {
-			files[i].dev = uint64(st.Dev)
-			files[i].inode = uint64(st.Ino)
+			files[i].dev = uint64(st.Dev)   //nolint:unconvert // the field type depends on the architecture
+			files[i].inode = uint64(st.Ino) //nolint:unconvert // the field type depends on the architecture
 		}
 		ioindex[i] = i
 	}
@@ -59,7 +58,7 @@ func fileInit() {
 // initFileio fills in a file table entry.
 func initFileio(fiop *FileIO, name, mode string, id int, fp *File) {
 	st, _ := fp.stat()
-	*fiop = FileIO{id: id, fp: fp, name: name, dev: uint64(st.Dev), inode: uint64(st.Ino)}
+	*fiop = FileIO{id: id, fp: fp, name: name, dev: uint64(st.Dev), inode: uint64(st.Ino)} //nolint:unconvert // the field type depends on the architecture
 	modestr := ""
 	if mode != "" {
 		switch mode[0] {
@@ -675,7 +674,7 @@ func idfputstr(id int, str string) int {
 }
 
 func rewindfp(fp *File) {
-	fp.seek(0, io.SeekStart)
+	_ = fp.seek(0, io.SeekStart)
 	fp.clearerr()
 }
 
@@ -749,22 +748,6 @@ func fseekid(id int, offset zvalue, whence int) int {
 	return 0
 }
 
-// setloc moves to a position in a file.
-func setloc(id int, zpos zvalue) int {
-	if id == FILEID_STDIN || id == FILEID_STDOUT || id == FILEID_STDERR {
-		mathError("Cannot fseek stdin, stdout, or stderr")
-	}
-	fiop := findid(id, -1)
-	if fiop == nil {
-		return -1
-	}
-	fiop.action = 0
-	if !inRangeOffT(zpos) || fiop.fp.seek(zpos.Int64(), io.SeekStart) != nil {
-		return -1
-	}
-	return 0
-}
-
 // getsize returns the size of a file.
 func getsize(id int, res *zvalue) int {
 	fiop := findid(id, -1)
@@ -802,23 +785,6 @@ func getInode(id int, inode *zvalue) int {
 	return 0
 }
 
-func filesize(fiop *FileIO) int64 {
-	st, err := fiop.fp.stat()
-	if err != nil {
-		mathError("bad fstat")
-	}
-	return st.Size
-}
-
-// zfilesize returns the size of a file, -1 if it is not open.
-func zfilesize(id int) zvalue {
-	fiop := findid(id, -1)
-	if fiop == nil {
-		return itoz(-1)
-	}
-	return big.NewInt(filesize(fiop))
-}
-
 // showfiles lists the open files.
 func showfiles() {
 	var listed [MAXFILES]bool
@@ -831,7 +797,7 @@ func showfiles() {
 			printf("Bad fstat for file %d\n", fiop.id)
 			sizes[i] = -1
 		} else {
-			inodes[i] = uint64(st.Ino)
+			inodes[i] = uint64(st.Ino) //nolint:unconvert // the field type depends on the architecture
 			sizes[i] = st.Size
 		}
 	}

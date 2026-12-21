@@ -44,7 +44,6 @@ var (
 	one   = big.NewInt(1)
 	two   = big.NewInt(2)
 	ten   = big.NewInt(10)
-	sixb  = big.NewInt(1 << 32)
 	negOn = big.NewInt(-1)
 )
 
@@ -73,7 +72,6 @@ func itoz(i int) zvalue {
 }
 
 func utoz(i uint64) zvalue { return new(big.Int).SetUint64(i) }
-func stoz(i int) zvalue    { return itoz(i) }
 
 // ztoi converts to an int, saturating at +/-MAXLONG.
 func ztoi(z zvalue) int {
@@ -86,25 +84,6 @@ func ztoi(z zvalue) int {
 	return MAXLONG
 }
 
-// ztou converts the magnitude to a uint64, saturating at MAXUFULL.
-func ztou(z zvalue) uint64 {
-	if z.BitLen() > 64 {
-		return MAXUFULL
-	}
-	return ztofull(z)
-}
-
-// ztos converts to an int64, saturating at both ends.
-func ztos(z zvalue) int {
-	if z.IsInt64() {
-		return int(z.Int64())
-	}
-	if z.Sign() < 0 {
-		return math.MinInt64
-	}
-	return MAXFULL
-}
-
 // ztofull returns the low 64 bits of the magnitude.
 func ztofull(z zvalue) uint64 {
 	w := z.Bits()
@@ -114,9 +93,8 @@ func ztofull(z zvalue) uint64 {
 	return uint64(w[0])
 }
 
-func ztoulong(z zvalue) uint64 { return ztofull(z) }
-func ztolong(z zvalue) int     { return int(ztofull(z) & MAXLONG) }
-func z1tol(z zvalue) int       { return int(ztofull(z) & BASE1) }
+func ztolong(z zvalue) int { return int(ztofull(z) & MAXLONG) }
+func z1tol(z zvalue) int   { return int(ztofull(z) & BASE1) }
 
 // zword returns the i'th 32 bit word of the magnitude.
 func zword(z zvalue, i int) uint32 {
@@ -152,21 +130,12 @@ func zislezero(z zvalue) bool   { return z.Sign() <= 0 }
 func zisleone(z zvalue) bool    { return z.Sign() < 0 || z.BitLen() <= 1 }
 func zistiny(z zvalue) bool     { return z.BitLen() <= 32 }
 
-func zgtmaxfull(z zvalue) bool  { return z.BitLen() > 63 }
 func zgtmaxufull(z zvalue) bool { return z.BitLen() > 64 }
-func zgtmaxulong(z zvalue) bool { return z.BitLen() > 64 }
-func zgtmaxlong(z zvalue) bool  { return z.BitLen() > 63 }
 func zge16b(z zvalue) bool      { return z.BitLen() > 16 }
 func zge24b(z zvalue) bool      { return z.BitLen() > 24 }
 func zge31b(z zvalue) bool      { return z.BitLen() > 31 }
 func zge32b(z zvalue) bool      { return z.BitLen() > 32 }
 func zge64b(z zvalue) bool      { return z.BitLen() > 64 }
-func zge128b(z zvalue) bool     { return z.BitLen() > 128 }
-func zge256b(z zvalue) bool     { return z.BitLen() > 256 }
-func zge512b(z zvalue) bool     { return z.BitLen() > 512 }
-func zge1024b(z zvalue) bool    { return z.BitLen() > 1024 }
-func zge2048b(z zvalue) bool    { return z.BitLen() > 2048 }
-func zge4096b(z zvalue) bool    { return z.BitLen() > 4096 }
 func zge8192b(z zvalue) bool    { return z.BitLen() > 8192 }
 
 func zabs(z zvalue) zvalue {
@@ -380,10 +349,6 @@ func zisonebit(z zvalue) bool {
 	return z.Sign() > 0 && int(z.TrailingZeroBits()) == z.BitLen()-1
 }
 
-func zisallbits(z zvalue) bool {
-	return z.Sign() > 0 && zisonebit(zadd(z, one))
-}
-
 // zbitvalue returns 2^n, treating negative n as 0.
 func zbitvalue(n int) zvalue {
 	if n < 0 {
@@ -409,7 +374,6 @@ func zzbitvalue(pos zvalue, res *zvalue) bool {
 	return true
 }
 
-func ztest(z zvalue) int        { return z.Sign() }
 func zrel(z1, z2 zvalue) int    { return z1.Cmp(z2) }
 func zabsrel(z1, z2 zvalue) int { return z1.CmpAbs(z2) }
 func zcmp(z1, z2 zvalue) bool   { return z1.Cmp(z2) != 0 }

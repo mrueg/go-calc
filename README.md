@@ -9,6 +9,8 @@ library (`cal/*.cal`), the help files and the custom functions are included.
 
 ## Install
 
+Building needs Go 1.27 or later.
+
     go install github.com/mrueg/go-calc/cmd/calc@latest
 
 The binary is self-contained: the `cal` library and the help files are
@@ -49,6 +51,13 @@ instead of reference counts.
 runs calc's own regression suite (`cal/regress.cal`) and a set of single
 commands, and compares the output byte for byte with the output of the C
 version, which is kept in `internal/calc/testdata`.
+
+The code is checked with [golangci-lint](https://golangci-lint.run/)
+(configuration in `.golangci.yml`):
+
+    golangci-lint run ./...
+
+CI runs the tests and the linter for every push and pull request.
 
 ## Differences from C calc
 

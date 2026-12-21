@@ -409,17 +409,6 @@ func zgcdrem(z1, z2 zvalue, res *zvalue) int {
 
 func zdigits(z1 zvalue) int { return zdecdigits(zabs(z1)) }
 
-// zdigit returns decimal digit n of |z1|, counting from the right.
-func zdigit(z1 zvalue, n int) int {
-	z1 = zabs(z1)
-	if ziszero(z1) || n < 0 || n/BASEDIG >= zhalves(z1) {
-		return 0
-	}
-	var t zvalue
-	zquo(z1, ztenpow(n), &t, 0)
-	return zmodi(t, 10)
-}
-
 // zsqrt computes an integer square root rounded as asked for by rnd.  The
 // result is the sign of z - dest^2.
 func zsqrt(z zvalue, dest *zvalue, rnd int) int {

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,15 +23,15 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	calcBin = filepath.Join(dir, "calc")
-	build := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "build", "-o", calcBin, "github.com/mrueg/go-calc/cmd/calc")
+	build := exec.Command("go", "build", "-o", calcBin, "github.com/mrueg/go-calc/cmd/calc")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "building calc:", err)
-		os.RemoveAll(dir)
+		_ = os.RemoveAll(dir)
 		os.Exit(1)
 	}
 	code := m.Run()
-	os.RemoveAll(dir)
+	_ = os.RemoveAll(dir)
 	os.Exit(code)
 }
 

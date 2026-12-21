@@ -670,28 +670,6 @@ func matcopy(m *Matrix) *Matrix {
 	return res
 }
 
-// matinit returns a matrix with the bounds of m whose elements are v1, or
-// if v2 is not nil, whose diagonal elements are v2 and others null.
-func matinit(m *Matrix, v1, v2 *Value) *Matrix {
-	res := matheader(m)
-	if v2 != nil && (res.mDim != 2 || res.mMax[0]-res.mMin[0] != res.mMax[1]-res.mMin[1]) {
-		mathError("Filling diagonals of non-square matrix")
-	}
-	if v2 == nil {
-		for i := range m.mSize {
-			copyvalue(v1, &res.mTable[i])
-		}
-		return res
-	}
-	rows := res.mMax[0] - res.mMin[0] + 1
-	for row := 0; row < rows; row++ {
-		copyvalue(v2, &res.mTable[row*rows+row])
-	}
-	return res
-}
-
-func matfree(m *Matrix) {}
-
 // mattest reports whether a matrix has a nonzero element.
 func mattest(m *Matrix) bool {
 	for i := range m.mSize {

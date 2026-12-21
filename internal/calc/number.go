@@ -42,8 +42,6 @@ func utoq(i uint64) *Number {
 	return qzint(utoz(i))
 }
 
-func stoq(i int) *Number { return itoq(i) }
-
 func qisint(q *Number) bool        { return q.den == one || q.den.BitLen() == 1 }
 func qisfrac(q *Number) bool       { return !qisint(q) }
 func qiszero(q *Number) bool       { return ziszero(q.num) }
@@ -56,10 +54,7 @@ func qistwo(q *Number) bool        { return zistwo(q.num) && qisint(q) }
 func qiseven(q *Number) bool       { return qisint(q) && ziseven(q.num) }
 func qisodd(q *Number) bool        { return qisint(q) && zisodd(q.num) }
 func qistiny(q *Number) bool       { return zistiny(q.num) }
-func qhighbit(q *Number) int       { return zhighbit(q.num) }
-func qlowbit(q *Number) int        { return zlowbit(q.num) }
 func qisreciprocal(q *Number) bool { return zisunit(q.num) && !ziszero(q.den) }
-func qdivcount(q1, q2 *Number) int { return zdivcount(q1.num, q2.num) }
 
 // qaddi adds a small integer to a number.
 func qaddi(q *Number, n int) *Number { return qqadd(q, itoq(n)) }
@@ -317,25 +312,19 @@ var (
 
 func comalloc() *Complex { return &Complex{qzero, qzero} }
 
-func cisreal(c *Complex) bool   { return qiszero(c.imag) }
-func cisimag(c *Complex) bool   { return qiszero(c.real) && !cisreal(c) }
-func ciszero(c *Complex) bool   { return cisreal(c) && qiszero(c.real) }
-func cisone(c *Complex) bool    { return cisreal(c) && qisone(c.real) }
-func cisnegone(c *Complex) bool { return cisreal(c) && qisnegone(c.real) }
-func cisrunit(c *Complex) bool  { return cisreal(c) && qisunit(c.real) }
-func cisiunit(c *Complex) bool  { return qiszero(c.real) && qisunit(c.imag) }
-func cisunit(c *Complex) bool   { return cisrunit(c) || cisiunit(c) }
-func cistwo(c *Complex) bool    { return cisreal(c) && qistwo(c.real) }
-func cisint(c *Complex) bool    { return qisint(c.real) && qisint(c.imag) }
-func ciseven(c *Complex) bool   { return qiseven(c.real) && qiseven(c.imag) }
-func cisodd(c *Complex) bool    { return qisodd(c.real) || qisodd(c.imag) }
+func cisreal(c *Complex) bool  { return qiszero(c.imag) }
+func cisimag(c *Complex) bool  { return qiszero(c.real) && !cisreal(c) }
+func ciszero(c *Complex) bool  { return cisreal(c) && qiszero(c.real) }
+func cisone(c *Complex) bool   { return cisreal(c) && qisone(c.real) }
+func cisrunit(c *Complex) bool { return cisreal(c) && qisunit(c.real) }
+func cisiunit(c *Complex) bool { return qiszero(c.real) && qisunit(c.imag) }
+func cisint(c *Complex) bool   { return qisint(c.real) && qisint(c.imag) }
 
 // Caches of recently used constants and the epsilon they were computed for.
 var (
 	qlge                      = &Number{itoz(36744), itoz(25469)} // approximation of log2(e)
 	ln10, ln10Epsilon         *Number
 	ln2, ln2Epsilon           *Number
-	lnN, lnNEpsilon           *Number
 	cln10, cln2               *Complex
 	cln10Epsilon, cln2Epsilon *Number
 )

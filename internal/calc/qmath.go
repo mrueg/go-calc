@@ -13,59 +13,6 @@ func qtoi(q *Number) int {
 	return i
 }
 
-// qtou: Convert a number to a normal unsigned integer.
-//
-//	u = qtou(q);
-func qtou(q *Number) uint64 {
-	var res zvalue
-	if qisint(q) {
-		return ztou(q.num)
-	}
-	zquo(q.num, q.den, &res, 0)
-	i := ztou(res)
-	return i
-}
-
-// qtos: Convert a number to a normal signed integer.
-//
-//	s = qtos(q);
-func qtos(q *Number) int {
-	var res zvalue
-	if qisint(q) {
-		return ztos(q.num)
-	}
-	zquo(q.num, q.den, &res, 0)
-	i := ztos(res)
-	return i
-}
-
-// uutoq: Create a number from the given FULL numerator and denominator.
-//
-//	q = uutoq(inum, iden);
-func uutoq(inum uint64, iden uint64) *Number {
-	if iden == 0 {
-		mathError("Division by zero")
-	}
-	if inum == 0 {
-		return qzero
-	}
-	var sign bool
-	sign = false
-	d := uugcd(inum, iden)
-	inum /= d
-	iden /= d
-	if iden == 1 {
-		return utoq(inum)
-	}
-	q := qalloc()
-	if inum != 1 {
-		q.num = utoz(inum)
-	}
-	q.den = utoz(iden)
-	q.num = zsetsign(q.num, sign)
-	return q
-}
-
 // iitoq: Create a number from the given integral numerator and denominator.
 //
 //	q = iitoq(inum, iden);
@@ -580,28 +527,6 @@ func qscale(q *Number, pow int) *Number {
 		r.den = zcopy(q.den)
 	}
 	return r
-}
-
-// qmin: Return the minimum of two numbers.
-func qmin(q1 *Number, q2 *Number) *Number {
-	if q1 == q2 {
-		return q1
-	}
-	if qrel(q1, q2) > 0 {
-		q1 = q2
-	}
-	return q1
-}
-
-// qmax: Return the maximum of two numbers.
-func qmax(q1 *Number, q2 *Number) *Number {
-	if q1 == q2 {
-		return q1
-	}
-	if qrel(q1, q2) < 0 {
-		q1 = q2
-	}
-	return q1
 }
 
 // qor: Perform the bitwise OR of two integers.

@@ -498,7 +498,7 @@ func uPfeWait4(name string, count int, vals []*Value) Value {
 	if stt.Signaled() {
 		pfeAssocSetInt(ap, pfeStrIndex("signaled"), 1)
 		pfeAssocSetInt(ap, pfeStrIndex("termsig"), int(stt.Signal()))
-		pfeAssocSetInt(ap, pfeStrIndex("coredump"), int(b2i(stt.CoreDump())))
+		pfeAssocSetInt(ap, pfeStrIndex("coredump"), b2i(stt.CoreDump()))
 	}
 	if stt.Stopped() {
 		pfeAssocSetInt(ap, pfeStrIndex("stopped"), 1)
