@@ -4967,18 +4967,18 @@ func fFopen(v1 *Value, v2 *Value) Value {
 	}
 	var mode string
 	mode = v2.vStr().text()
-	if sat(mode, 0) != 'r' && sat(mode, 0) != 'w' && sat(mode, 0) != 'a' {
+	if at(mode, 0) != 'r' && at(mode, 0) != 'w' && at(mode, 0) != 'a' {
 		return errorValue(E_FOPEN_2)
 	}
-	if sat(mode, 1) != 0 {
-		if sat(mode, 1) != '+' && sat(mode, 1) != 'b' {
+	if at(mode, 1) != 0 {
+		if at(mode, 1) != '+' && at(mode, 1) != 'b' {
 			return errorValue(E_FOPEN_2)
 		}
-		if sat(mode, 2) != 0 {
-			if (sat(mode, 2) != '+' && sat(mode, 2) != 'b') || sat(mode, 1) == sat(mode, 2) {
+		if at(mode, 2) != 0 {
+			if (at(mode, 2) != '+' && at(mode, 2) != 'b') || at(mode, 1) == at(mode, 2) {
 				return errorValue(E_FOPEN_2)
 			}
-			if sat(mode, 3) != 0 {
+			if at(mode, 3) != 0 {
 				return errorValue(E_FOPEN_2)
 			}
 		}
@@ -5008,18 +5008,18 @@ func fFpathopen(count int, vals []*Value) Value {
 	}
 	var mode string
 	mode = vals[1].vStr().text()
-	if sat(mode, 0) != 'r' && sat(mode, 0) != 'w' && sat(mode, 0) != 'a' {
+	if at(mode, 0) != 'r' && at(mode, 0) != 'w' && at(mode, 0) != 'a' {
 		return errorValue(E_FPATHOPEN_2)
 	}
-	if sat(mode, 1) != 0 {
-		if sat(mode, 1) != '+' && sat(mode, 1) != 'b' {
+	if at(mode, 1) != 0 {
+		if at(mode, 1) != '+' && at(mode, 1) != 'b' {
 			return errorValue(E_FPATHOPEN_2)
 		}
-		if sat(mode, 2) != 0 {
-			if (sat(mode, 2) != '+' && sat(mode, 2) != 'b') || sat(mode, 1) == sat(mode, 2) {
+		if at(mode, 2) != 0 {
+			if (at(mode, 2) != '+' && at(mode, 2) != 'b') || at(mode, 1) == at(mode, 2) {
 				return errorValue(E_FPATHOPEN_2)
 			}
-			if sat(mode, 3) != 0 {
+			if at(mode, 3) != 0 {
 				return errorValue(E_FPATHOPEN_2)
 			}
 		}
@@ -5053,18 +5053,18 @@ func fFreopen(count int, vals []*Value) Value {
 	}
 	var mode string
 	mode = vals[1].vStr().text()
-	if sat(mode, 0) != 'r' && sat(mode, 0) != 'w' && sat(mode, 0) != 'a' {
+	if at(mode, 0) != 'r' && at(mode, 0) != 'w' && at(mode, 0) != 'a' {
 		return errorValue(E_FREOPEN_2)
 	}
-	if sat(mode, 1) != 0 {
-		if sat(mode, 1) != '+' && sat(mode, 1) != 'b' {
+	if at(mode, 1) != 0 {
+		if at(mode, 1) != '+' && at(mode, 1) != 'b' {
 			return errorValue(E_FREOPEN_2)
 		}
-		if sat(mode, 2) != 0 {
-			if (sat(mode, 2) != '+' && sat(mode, 2) != 'b') || sat(mode, 1) == sat(mode, 2) {
+		if at(mode, 2) != 0 {
+			if (at(mode, 2) != '+' && at(mode, 2) != 'b') || at(mode, 1) == at(mode, 2) {
 				return errorValue(E_FOPEN_2)
 			}
-			if sat(mode, 3) != 0 {
+			if at(mode, 3) != 0 {
 				return errorValue(E_FREOPEN_2)
 			}
 		}

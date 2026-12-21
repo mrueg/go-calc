@@ -1,7 +1,6 @@
 package calc
 
 import (
-	"bufio"
 	"os"
 	"os/exec"
 	"strings"
@@ -87,15 +86,14 @@ func pageFile(stream *File) {
 		cmd := exec.Command("/bin/sh", "-c", pager)
 		cmd.Stdin = strings.NewReader(text.String())
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err == nil || cmd.ProcessState != nil {
+		_ = cmd.Run()
+		if cmd.ProcessState != nil { // the pager ran, whatever its exit status
 			return
 		}
 		eprintf("unable form pipe to pager: %s", pager)
 		return
 	}
-	w := bufio.NewWriter(os.Stdout)
-	_, _ = w.WriteString(text.String())
-	_ = w.Flush()
+	_, _ = os.Stdout.WriteString(text.String())
 }
 
 // givehelp shows the help file for a topic.
@@ -115,7 +113,7 @@ func givehelp(typ string) {
 		return
 	}
 	for _, c := range []byte(typ) {
-		if strings.IndexByte("+,-./_", c) < 0 && !isletter(c) && !isdigit(c) {
+		if strings.IndexByte("+,-./_", c) < 0 && !isalpha(c) && !isdigit(c) {
 			eprintf("bogus char in help name\n")
 			return
 		}
@@ -130,21 +128,9 @@ func givehelp(typ string) {
 		stream, err = fopen(calcCustomhelp+"/"+typ, "r")
 	}
 	if err != nil {
-		msg := err.Error()
-		if pe, ok := err.(*os.PathError); ok {
-			msg = pe.Err.Error()
-		}
-		eprintf("unable to open help file: %s - %s\n", typ, capitalize(msg))
+		eprintf("unable to open help file: %s - %s\n", typ, strerror(errnoOf(err)))
 		return
 	}
 	pageFile(stream)
 	stream.close()
-}
-
-// capitalize makes the first letter upper case, as strerror does.
-func capitalize(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }

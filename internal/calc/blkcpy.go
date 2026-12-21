@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"bytes"
 	"math/big"
 	"slices"
 )
@@ -125,21 +126,13 @@ func copystod(svp *Value, ssi, num int, dvp *Value, dsi int) int {
 // octetCString returns the NUL-terminated string that starts at an octet,
 // which is what C calc copies from an octet.
 func octetCString(o Octet) []byte {
-	var b []byte
-	switch {
-	case o.str != nil:
-		b = o.str.sStr
-	case o.blk != nil:
-		b = o.blk.data
-	}
+	b := o.buf()
 	if o.i >= len(b) {
 		return nil
 	}
 	b = b[o.i:]
-	for i, c := range b {
-		if c == 0 {
-			return b[:i]
-		}
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
 	}
 	return b
 }

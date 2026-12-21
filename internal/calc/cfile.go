@@ -69,6 +69,22 @@ func (fp *File) stat() (syscall.Stat_t, error) {
 	return st, err
 }
 
+// devIno returns the device and inode numbers of a file.
+func devIno(st *syscall.Stat_t) (dev, ino uint64) {
+	return uint64(st.Dev), uint64(st.Ino) //nolint:unconvert // the field types depend on the system
+}
+
+// reopen makes fp a stream on f, with no buffered data and its indicators
+// cleared, like freopen(3), which also drops the buffering set by setbuf.
+func (fp *File) reopen(f *os.File) {
+	fp.wmu.Lock()
+	defer fp.wmu.Unlock()
+	fp.f, fp.mem, fp.memIno = f, nil, 0
+	fp.rbuf, fp.wbuf = nil, fp.wbuf[:0]
+	fp.eof, fp.err = false, nil
+	fp.unbuf, fp.linebuf, fp.appendTo = false, false, false
+}
+
 func (fp *File) ferror() bool { return fp.err != nil }
 func (fp *File) feof() bool   { return fp.eof }
 
@@ -133,12 +149,8 @@ func (fp *File) write(b []byte) error {
 	if fp.unbuf || len(fp.wbuf) >= fileBufSize {
 		return fp.flushLocked()
 	}
-	if fp.linebuf {
-		for _, c := range b {
-			if c == '\n' {
-				return fp.flushLocked()
-			}
-		}
+	if fp.linebuf && bytes.IndexByte(b, '\n') >= 0 {
+		return fp.flushLocked()
 	}
 	return nil
 }
@@ -171,10 +183,7 @@ func (fp *File) getc() int {
 				fp.rbuf = fp.store[:n]
 				break
 			}
-			if errors.Is(err, syscall.EINTR) {
-				continue
-			}
-			if err == nil {
+			if err == nil || errors.Is(err, syscall.EINTR) {
 				continue
 			}
 			if errors.Is(err, io.EOF) {
@@ -248,12 +257,7 @@ func fopen(name, mode string) (*File, error) {
 	if mode == "" {
 		return nil, syscall.EINVAL
 	}
-	plus := false
-	for i := 1; i < len(mode); i++ {
-		if mode[i] == '+' {
-			plus = true
-		}
-	}
+	plus := strings.Contains(mode[1:], "+")
 	var flags int
 	switch mode[0] {
 	case 'r':
@@ -272,23 +276,15 @@ func fopen(name, mode string) (*File, error) {
 	default:
 		flags |= os.O_WRONLY
 	}
-	// Open with a plain system call: os.OpenFile would register the file
-	// with the runtime poller, which takes a descriptor of its own, and
-	// files would not get the descriptor numbers they get in C.
-	if embeddedFirst && mode[0] == 'r' && !plus {
+	readOnly := mode[0] == 'r' && !plus
+	if readOnly && embeddedFirst {
 		if fp := openEmbedded(name); fp != nil {
 			return fp, nil
 		}
 	}
-	var f *os.File
-	fd, err := syscall.Open(name, flags|syscall.O_CLOEXEC, 0o666)
-	if err == nil {
-		f = os.NewFile(uintptr(fd), name)
-	} else {
-		err = &os.PathError{Op: "open", Path: name, Err: err}
-	}
+	f, err := openRaw(name, flags)
 	if err != nil {
-		if mode[0] == 'r' && !plus {
+		if readOnly {
 			if fp := openEmbedded(name); fp != nil {
 				return fp, nil
 			}
@@ -299,6 +295,17 @@ func fopen(name, mode string) (*File, error) {
 	fp := newFile(f)
 	fp.appendTo = mode[0] == 'a'
 	return fp, nil
+}
+
+// openRaw opens a file with a plain system call.  os.OpenFile would register
+// the file with the runtime poller, which keeps descriptors of its own, and
+// files would not get the descriptor numbers they get in C.
+func openRaw(name string, flags int) (*os.File, error) {
+	fd, err := syscall.Open(name, flags|syscall.O_CLOEXEC, 0o666)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	return os.NewFile(uintptr(fd), name), nil
 }
 
 // embeddedFirst makes calc use its embedded copy of a file below

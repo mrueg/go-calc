@@ -142,7 +142,7 @@ func qparse(s string, flags int) int {
 			p++
 		}
 		c := at(s, p)
-		if c == '.' || (c == '/' && flags&QPF_SLASH != 0) || isdigit(c) || isletter(c) {
+		if c == '.' || (c == '/' && flags&QPF_SLASH != 0) || isdigit(c) || isalpha(c) {
 			return -1
 		}
 		return p

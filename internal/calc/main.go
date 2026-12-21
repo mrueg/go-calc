@@ -25,17 +25,15 @@ type exitCode int
 func Main(args []string) (status int) {
 	defer func() {
 		if r := recover(); r != nil {
-			if c, ok := r.(exitCode); ok {
-				libcalcCallMeLast()
-				status = int(c)
-				return
+			switch r := r.(type) {
+			case exitCode:
+				status = int(r)
+			case jumpMain:
+				status = r.code
+			default:
+				panic(r)
 			}
-			if j, ok := r.(jumpMain); ok {
-				libcalcCallMeLast()
-				status = j.code
-				return
-			}
-			panic(r)
+			libcalcCallMeLast()
 		}
 	}()
 	program = args[0]
@@ -47,8 +45,8 @@ func Main(args []string) (status int) {
 		cmds += "\n"
 		cmdbuf = cmds
 		if !pFlag {
-			if f, err := os.Open(os.DevNull); err == nil {
-				stdin = reopenStdin(f)
+			if f, err := openRaw(os.DevNull, os.O_RDONLY); err == nil {
+				reopenStdin(f)
 			}
 			stdinClosed = true
 		}
@@ -78,7 +76,7 @@ func Main(args []string) (status int) {
 			printf("Calc is open software. For license details type:  help copyright\n")
 			printf("[%s]\n\n", "Type \"exit\" to exit, or \"help\" for help.")
 		}
-		histInit(calcbindings)
+		histInit()
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -99,7 +97,6 @@ func protect(f func() int) (code int, done bool) {
 			if _, ok := r.(jumpMain); !ok {
 				panic(r)
 			}
-			done = false
 		}
 	}()
 	return f(), true
@@ -218,15 +215,13 @@ func mainLoop(cmds string) int {
 
 // reopenTty makes the terminal the standard input.
 func reopenTty() bool {
-	f, err := os.Open("/dev/tty")
+	f, err := openRaw("/dev/tty", os.O_RDONLY)
 	if err != nil {
 		eprintf("Unable to associate stdin with /dev/tty")
 		setRunState(RUN_EXIT_WITH_ERROR)
 		return false
 	}
-	stdin = reopenStdin(f)
-	// files(0) is the new standard input too, as freopen keeps the FILE.
-	files[FILEID_STDIN].fp = stdin
+	reopenStdin(f)
 	stdinTty = true
 	if conf.calcDebug&CALCDBG_TTY != 0 {
 		printf("main: stdin_tty is %d\n", b2i(stdinTty))
@@ -239,7 +234,7 @@ func reopenTty() bool {
 func intint(sig chan os.Signal) {
 	for range sig {
 		if inputwait.Load() {
-			histInterrupt()
+			// The line editor reports the interrupt character itself.
 			continue
 		}
 		level := abortlevel.Load() + 1
@@ -505,11 +500,12 @@ func parseArgs(argv []string) (string, bool) {
 // cmdbuf holds the commands given on the command line.
 var cmdbuf string
 
-// reopenStdin makes f the standard input, on descriptor 0 like freopen(3).
-func reopenStdin(f *os.File) *File {
+// reopenStdin makes f the standard input, on descriptor 0, like freopen(3)
+// on stdin: the stdin File stays the same, so files(0) follows it.
+func reopenStdin(f *os.File) {
 	if unix.Dup2(int(f.Fd()), 0) == nil {
 		_ = f.Close()
-		return newFile(os.Stdin)
+		f = os.Stdin
 	}
-	return newFile(f)
+	stdin.reopen(f)
 }

@@ -380,8 +380,9 @@ func runrcfiles() {
 }
 
 func isinoderead(st *syscall.Stat_t) int {
+	dev, ino := devIno(st)
 	for i, r := range readset {
-		if r.dev == uint64(st.Dev) && r.ino == uint64(st.Ino) { //nolint:unconvert // the field type depends on the architecture
+		if r.dev == dev && r.ino == ino {
 			return i
 		}
 	}
@@ -389,7 +390,8 @@ func isinoderead(st *syscall.Stat_t) int {
 }
 
 func addreadset(name, path string, st *syscall.Stat_t) {
-	e := readEntry{name, path, uint64(st.Dev), uint64(st.Ino)} //nolint:unconvert // the field type depends on the architecture
+	dev, ino := devIno(st)
+	e := readEntry{name, path, dev, ino}
 	if i := isinoderead(st); i >= 0 {
 		readset[i] = e
 		return

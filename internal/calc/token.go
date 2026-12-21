@@ -2,7 +2,6 @@ package calc
 
 import (
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -441,7 +440,7 @@ func eatnumber() int {
 	var buf []byte
 	for {
 		buf = append(buf, byte(nextchar()))
-		if buf[0] == '.' && len(buf) > 1 && isletter(buf[1]) {
+		if buf[0] == '.' && len(buf) > 1 && isalpha(buf[1]) {
 			reread()
 			return T_PERIOD
 		}
@@ -497,13 +496,13 @@ func scanerror(skip int, format string, args ...any) {
 	calcErrMsg = locate(fmt.Sprintf(format, args...))
 	stdout.flush()
 	if calcPrintScanerrMsg {
-		fmt.Fprintf(os.Stderr, "%s\n\n", calcErrMsg)
+		eprintf("%s\n\n", calcErrMsg)
 	}
 	if !cFlag && stoponerror == 0 || stoponerror > 0 {
 		panic(jumpMain{60})
 	}
 	if conf.maxscancount > 0 && errorcount > conf.maxscancount {
-		fmt.Fprintf(os.Stderr, "Too many scan errors, compilation aborted.\n")
+		eprintf("Too many scan errors, compilation aborted.\n")
 		panic(jumpMain{61})
 	}
 	if skip == T_NULL {
@@ -528,7 +527,6 @@ func scanerror(skip int, format string, args ...any) {
 func warning(format string, args ...any) {
 	calcWarnMsg = locate(fmt.Sprintf(format, args...))
 	if calcPrintScanwarnMsg {
-		stdout.flush()
-		fmt.Fprintf(os.Stderr, "Warning: %s\n", calcWarnMsg)
+		eprintf("Warning: %s\n", calcWarnMsg)
 	}
 }
