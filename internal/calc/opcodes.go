@@ -681,10 +681,19 @@ func oSwap(fp *Func) {
 	stk(0).vSubtype = V_NOSUBTYPE
 }
 
+// octetAsNum returns v, or for an octet a new number value with its value.
+// The value is allocated only for octets: a local Value would escape to the
+// heap on every arithmetic operation.
+func octetAsNum(v *Value) *Value {
+	if v.vType != V_OCTET {
+		return v
+	}
+	w := numValue(itoq(int(v.vOctet().get())))
+	return &w
+}
+
 func oAdd(fp *Func) {
 	var tmp Value
-	var w1 Value
-	var w2 Value
 	v1 := stk(-1)
 	v2 := stk(0)
 	if v1.vType == V_ADDR {
@@ -693,18 +702,7 @@ func oAdd(fp *Func) {
 	if v2.vType == V_ADDR {
 		v2 = v2.vAddr()
 	}
-	if v1.vType == V_OCTET {
-		w1.vType = V_NUM
-		w1.vSubtype = V_NOSUBTYPE
-		w1.setNum(itoq(int(v1.vOctet().get())))
-		v1 = &w1
-	}
-	if v2.vType == V_OCTET {
-		w2.vType = V_NUM
-		w2.vSubtype = V_NOSUBTYPE
-		w2.setNum(itoq(int(v2.vOctet().get())))
-		v2 = &w2
-	}
+	v1, v2 = octetAsNum(v1), octetAsNum(v2)
 	addvalue(v1, v2, &tmp)
 	sp--
 	freevalue(stk(0))
@@ -713,8 +711,6 @@ func oAdd(fp *Func) {
 
 func oSub(fp *Func) {
 	var tmp Value
-	var w1 Value
-	var w2 Value
 	v1 := stk(-1)
 	v2 := stk(0)
 	if v1.vType == V_ADDR {
@@ -723,18 +719,7 @@ func oSub(fp *Func) {
 	if v2.vType == V_ADDR {
 		v2 = v2.vAddr()
 	}
-	if v1.vType == V_OCTET {
-		w1.vType = V_NUM
-		w1.vSubtype = V_NOSUBTYPE
-		w1.setNum(itoq(int(v1.vOctet().get())))
-		v1 = &w1
-	}
-	if v2.vType == V_OCTET {
-		w2.vType = V_NUM
-		w2.vSubtype = V_NOSUBTYPE
-		w2.setNum(itoq(int(v2.vOctet().get())))
-		v2 = &w2
-	}
+	v1, v2 = octetAsNum(v1), octetAsNum(v2)
 	subvalue(v1, v2, &tmp)
 	sp--
 	freevalue(stk(0))
@@ -743,8 +728,6 @@ func oSub(fp *Func) {
 
 func oMul(fp *Func) {
 	var tmp Value
-	var w1 Value
-	var w2 Value
 	v1 := stk(-1)
 	v2 := stk(0)
 	if v1.vType == V_ADDR {
@@ -753,18 +736,7 @@ func oMul(fp *Func) {
 	if v2.vType == V_ADDR {
 		v2 = v2.vAddr()
 	}
-	if v1.vType == V_OCTET {
-		w1.vType = V_NUM
-		w1.vSubtype = V_NOSUBTYPE
-		w1.setNum(itoq(int(v1.vOctet().get())))
-		v1 = &w1
-	}
-	if v2.vType == V_OCTET {
-		w2.vType = V_NUM
-		w2.vSubtype = V_NOSUBTYPE
-		w2.setNum(itoq(int(v2.vOctet().get())))
-		v2 = &w2
-	}
+	v1, v2 = octetAsNum(v1), octetAsNum(v2)
 	mulvalue(v1, v2, &tmp)
 	sp--
 	freevalue(stk(0))
@@ -789,8 +761,6 @@ func oPower(fp *Func) {
 
 func oDiv(fp *Func) {
 	var tmp Value
-	var w1 Value
-	var w2 Value
 	v1 := stk(-1)
 	v2 := stk(0)
 	if v1.vType == V_ADDR {
@@ -799,18 +769,7 @@ func oDiv(fp *Func) {
 	if v2.vType == V_ADDR {
 		v2 = v2.vAddr()
 	}
-	if v1.vType == V_OCTET {
-		w1.vType = V_NUM
-		w1.vSubtype = V_NOSUBTYPE
-		w1.setNum(itoq(int(v1.vOctet().get())))
-		v1 = &w1
-	}
-	if v2.vType == V_OCTET {
-		w2.vType = V_NUM
-		w2.vSubtype = V_NOSUBTYPE
-		w2.setNum(itoq(int(v2.vOctet().get())))
-		v2 = &w2
-	}
+	v1, v2 = octetAsNum(v1), octetAsNum(v2)
 	divvalue(v1, v2, &tmp)
 	sp--
 	freevalue(stk(0))
@@ -2704,6 +2663,9 @@ func calculate(fp *Func, argcount int) {
 	beginstack := sp
 	args := stackarray[beginstack-(argcount-1):]
 	code := fp.fOpcodes
+	// dojump is declared once: passed to the jump functions, it is on the
+	// heap.
+	var dojump bool
 	for goo {
 		if abortlevel.Load() >= ABORT_OPCODE {
 			mathError("Calculation aborted in opcode")
@@ -2735,7 +2697,7 @@ func calculate(fp *Func, argcount int) {
 			pc += 2
 			op.fnTwo(fp, code[pc-2], code[pc-1])
 		case OPJMP:
-			dojump := false
+			dojump = false
 			op.fnJmp(fp, &dojump)
 			if dojump {
 				pc = code[pc]

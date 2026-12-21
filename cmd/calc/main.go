@@ -11,10 +11,16 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 
 	"github.com/mrueg/go-calc/internal/calc"
 )
 
 func main() {
+	// calc keeps little live data but makes much garbage, as every result
+	// is a new number: collect less often, unless GOGC says otherwise.
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(400)
+	}
 	os.Exit(calc.Main(os.Args))
 }

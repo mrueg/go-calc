@@ -230,11 +230,12 @@ func negvalue(vp *Value, vres *Value) {
 // Result is placed in the indicated location.
 func addvalue(v1 *Value, v2 *Value, vres *Value) {
 	var c *Complex
-	var tmp Value
 	var q *Number
 	var i int
 	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType == V_LIST {
+		// tmp is declared here: it escapes to the heap.
+		var tmp Value
 		tmp.vType = V_NULL
 		addlistitems(v1.vList(), &tmp)
 		addvalue(&tmp, v2, vres)
