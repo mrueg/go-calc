@@ -20,6 +20,8 @@ supported.
 
 The binary is self-contained: the `cal` library and the help files are
 embedded, and are used when they are not found below `/usr/share/calc`.
+Set `GOCALC_EMBEDDED=1` to use the embedded files even when another calc
+is installed there; the tests do this.
 
 ## Usage
 

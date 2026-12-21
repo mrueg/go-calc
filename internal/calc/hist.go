@@ -50,10 +50,18 @@ func (t ttyReader) Read(p []byte) (int, error) {
 
 var histPendingInterrupt bool
 
+// histInited tells whether histInit has run, and so whether the history
+// file was read and is to be written back.
+var histInited bool
+
 // histInit prepares the line editor and reads the history file.  Like C
 // calc, it keeps the terminal without echo and line buffering for the whole
 // session; interrupts still raise a signal while a calculation runs.
 func histInit(bindings string) {
+	if histInited {
+		return
+	}
+	histInited = true
 	if term.IsTerminal(0) && calcTty(0) {
 		histCanedit = true
 	}
@@ -81,6 +89,11 @@ var histCanedit bool
 // histGetline reads a line from the terminal.  It returns the line with its
 // newline, or "" at end of file.
 func histGetline(prompt string) string {
+	// As in C, the history is set up when it is first used, which is
+	// later than at startup when calc switches to the terminal (-i).
+	if !histInited {
+		histInit(calcbindings)
+	}
 	stdout.flush()
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
@@ -152,6 +165,10 @@ func histTerm() {
 		origTty(0)
 		histCanedit = false
 	}
+	if !histInited {
+		return
+	}
+	histInited = false
 	if calcHistory == "" || len(histLines) == 0 || !stdinTty {
 		return
 	}

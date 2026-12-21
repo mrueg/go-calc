@@ -35,16 +35,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// runCalc runs calc in dir with the bundled cal library in its search path.
+// runCalc runs calc in dir.  calc uses its default search paths and the
+// files embedded in the binary, not those of a calc installed on the
+// system, and gets a home directory of its own.
 func runCalc(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	share, err := filepath.Abs("share")
-	if err != nil {
-		t.Fatal(err)
-	}
 	cmd := exec.Command(calcBin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CALCPATH=.:"+share, "CALCRC=", "CALCHISTFILE=", "CALCHELP="+filepath.Join(share, "help"), "CALCCUSTOMHELP="+filepath.Join(share, "custhelp"))
+	cmd.Env = calcEnv(t.TempDir())
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -54,6 +52,20 @@ func runCalc(t *testing.T, dir string, args ...string) string {
 		}
 	}
 	return out.String()
+}
+
+// calcEnv returns the environment for calc: that of the test without calc's
+// own variables, with home as the home directory and GOCALC_EMBEDDED set.
+func calcEnv(home string) []string {
+	var env []string
+	for _, e := range os.Environ() {
+		name, _, _ := strings.Cut(e, "=")
+		if strings.HasPrefix(name, "CALC") || name == "HOME" || name == "GOCALC_EMBEDDED" {
+			continue
+		}
+		env = append(env, e)
+	}
+	return append(env, "HOME="+home, "CALCRC=", "CALCHISTFILE=", "GOCALC_EMBEDDED=1")
 }
 
 // TestRegress runs calc's own regression suite, cal/regress.cal.
@@ -100,5 +112,80 @@ func TestCases(t *testing.T) {
 				t.Errorf("calc %q:\n got: %q\nwant: %q", expr, got, want)
 			}
 		})
+	}
+}
+
+// runCalcInput runs calc in dir with input on its standard input and returns
+// its output and exit code.
+func runCalcInput(t *testing.T, dir, input string, args ...string) (string, int) {
+	t.Helper()
+	cmd := exec.Command(calcBin, args...)
+	cmd.Dir = dir
+	cmd.Env = calcEnv(t.TempDir())
+	cmd.Stdin = strings.NewReader(input)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return out.String(), ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), 0
+}
+
+// TestCommandLine checks option handling.  The expected output and exit
+// codes are those of the C version.
+func TestCommandLine(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+		code int
+	}{
+		{[]string{"-m", ""}, calcBin + ": unknown -m arg\n", 3},
+		{[]string{"-m", "9"}, calcBin + ": unknown -m arg\n", 3},
+		{[]string{"-f", ""}, "Null filename!\n", 18},
+		{[]string{"-f"}, "-f expects filename\n", 14},
+		{[]string{"-f", "-once "}, "Cannot open \"-once \"\n\nError in commands\n", 1},
+		{[]string{"-q", "--", "", "1+1"}, "\t2\n", 0},
+		{[]string{"-q", "--", "1", "", "+2"}, "\t3\n", 0},
+	} {
+		got, code := runCalcInput(t, t.TempDir(), "", tc.args...)
+		if got != tc.want || code != tc.code {
+			t.Errorf("calc %q: got %q, exit %d; want %q, exit %d", tc.args, got, code, tc.want, tc.code)
+		}
+	}
+}
+
+// TestUnflushedFiles checks that output to files that are not closed is
+// written at exit, as by C's exit().
+func TestUnflushedFiles(t *testing.T) {
+	dir := t.TempDir()
+	runCalc(t, dir, "-q", `f=fopen("a.txt","w"); fputs(f,"data\n")`)
+	runCalc(t, dir, "-q", `f=fopen("b.txt","w"); fputs(f,"more\n"); quit`)
+	for name, want := range map[string]string{"a.txt": "data\n", "b.txt": "more\n"} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s: got %q, %v; want %q", name, got, err, want)
+		}
+	}
+}
+
+// TestUnbufferedInput checks that with -u calc reads no more of its input
+// than it uses, so that a command it runs gets the rest.
+func TestUnbufferedInput(t *testing.T) {
+	got, _ := runCalcInput(t, t.TempDir(), "system(\"head -c 6\")\nhello\n7*6\n", "-u", "-q")
+	if want := "hello\n\t0\n\t42\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("got %q, want it to start with %q", got, want)
+	}
+}
+
+// TestEmbeddedRead checks that the cal library is read from the files
+// embedded in the binary, and that read -once reads such a file only once.
+func TestEmbeddedRead(t *testing.T) {
+	got := runCalc(t, t.TempDir(), "-q", "-C", "read -once pfe; read -once pfe; 1+1")
+	if n := strings.Count(got, "pfe_cal_test() defined\n"); n != 1 || !strings.HasSuffix(got, "\t2\n") {
+		t.Errorf("got %q, want pfe.cal read once and then 2", got)
 	}
 }
