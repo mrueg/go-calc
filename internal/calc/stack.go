@@ -19,11 +19,6 @@ func vinc(p *Value, n int) *Value {
 	return (*Value)(unsafe.Add(unsafe.Pointer(p), n*int(unsafe.Sizeof(Value{}))))
 }
 
-// stackindex returns the index in the stack of a value on it.
-func stackindex(p *Value) int {
-	return int((uintptr(unsafe.Pointer(p)) - uintptr(unsafe.Pointer(&stackarray[0]))) / unsafe.Sizeof(Value{}))
-}
-
 // push puts a value on the stack.
 func push(v Value) {
 	sp++

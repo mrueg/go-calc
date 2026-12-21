@@ -45,43 +45,6 @@ func blkalloc(ln, chunk int) *Block {
 	return &Block{blkchunk: chunk, maxsize: maxsize, datalen: ln, data: make([]byte, maxsize)}
 }
 
-func blkFree(blk *Block) {}
-
-// blkrealloc changes the length and chunk size of a block.  Negative values
-// keep the current ones.
-func blkrealloc(blk *Block, newlen, newchunk int) *Block {
-	if newlen < 0 {
-		newlen = blk.datalen
-	}
-	if newchunk < 0 {
-		newchunk = blk.blkchunk
-	} else if newchunk == 0 {
-		newchunk = BLK_CHUNKSIZE
-	}
-	newmax := ((newlen + newchunk) / newchunk) * newchunk
-	if newmax != blk.maxsize {
-		blk.resizeData(newmax)
-	}
-	if newlen == 0 {
-		clear(blk.data[:min(blk.datalen, blk.maxsize)])
-		blk.datalen = 0
-		return blk
-	}
-	if newlen > blk.datalen {
-		clear(blk.data[blk.datalen:newlen])
-	}
-	blk.datalen = newlen
-	return blk
-}
-
-// blktrunc empties a block and reduces its storage to a single octet.
-func blktrunc(blk *Block) {
-	blk.blkchunk = 1
-	blk.maxsize = 1
-	blk.datalen = 0
-	blk.data = make([]byte, 1)
-}
-
 func blkCopy(blk *Block) *Block {
 	n := *blk
 	if blk.data != nil {

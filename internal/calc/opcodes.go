@@ -1982,11 +1982,11 @@ func oJump(fp *Func, dojump *bool) {
 }
 
 func oUsercall(fp *Func, index int, argcount int) {
-	fp = findfunc(index)
-	if fp == nil {
+	ufp := findfunc(index)
+	if ufp == nil {
 		mathError("Function \"%s\" is undefined", namefunc(index))
 	}
-	calculate(fp, argcount)
+	calculate(ufp, argcount)
 }
 
 func oCall(fp *Func, index int, argcount int) {
@@ -2641,13 +2641,13 @@ func oShow(fp *Func, arg int) {
 		showliterals()
 		return
 	}
-	fp = findfunc(arg - 19)
-	if fp == nil {
+	sfp := findfunc(arg - 19)
+	if sfp == nil {
 		printf("Function not defined\n")
 		return
 	}
 	dumpnames = false
-	dumpfunc(fp)
+	dumpfunc(sfp)
 }
 
 // showsizes prints the sizes of the C data types of calc on a 64-bit

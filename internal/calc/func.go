@@ -1597,8 +1597,6 @@ func fLogn(count int, vals []*Value) Value {
 	switch vals[1].vType {
 	case V_NUM:
 		if qiszero(vals[1].vNum()) {
-			if lnOfXIsComplex {
-			}
 			return errorValue(E_LOGN_4)
 		}
 		if qisneg(vals[1].vNum()) {
@@ -1606,13 +1604,9 @@ func fLogn(count int, vals []*Value) Value {
 			ctmp.imag = qzero
 			lnNC = cLn(&ctmp, err)
 			if lnNC == nil {
-				if lnOfXIsComplex {
-				}
 				return errorValue(E_LOGN_4)
 			}
 			if ciszero(lnNC) {
-				if lnOfXIsComplex {
-				}
 				return errorValue(E_LOGN_4)
 			}
 			if cisreal(lnNC) {
@@ -1623,31 +1617,21 @@ func fLogn(count int, vals []*Value) Value {
 		} else {
 			lnNR = qln(vals[1].vNum(), err)
 			if lnNR == nil {
-				if lnOfXIsComplex {
-				}
 				return errorValue(E_LOGN_4)
 			}
 			if qiszero(lnNR) {
-				if lnOfXIsComplex {
-				}
 				return errorValue(E_LOGN_4)
 			}
 		}
 	case V_COM:
 		if ciszero(vals[1].vCom()) {
-			if lnOfXIsComplex {
-			}
 			return errorValue(E_LOGN_4)
 		}
 		lnNC = cLn(vals[1].vCom(), err)
 		if lnNC == nil {
-			if lnOfXIsComplex {
-			}
 			return errorValue(E_LOGN_4)
 		}
 		if ciszero(lnNC) {
-			if lnOfXIsComplex {
-			}
 			return errorValue(E_LOGN_4)
 		}
 		if cisreal(lnNC) {
@@ -1656,8 +1640,6 @@ func fLogn(count int, vals []*Value) Value {
 			lnOfNIsComplex = true
 		}
 	default:
-		if lnOfXIsComplex {
-		}
 		return errorValue(E_LOGN_5)
 	}
 	if lnOfXIsComplex {
@@ -4193,7 +4175,7 @@ func fChar(vp *Value) Value {
 			ch = -ch
 		}
 	case V_OCTET:
-		ch = byte(vp.vOctet().get())
+		ch = vp.vOctet().get()
 	case V_STR:
 		ch = vp.vStr().at(0)
 	default:
@@ -4232,7 +4214,7 @@ func fIsupper(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISUPPER)
 	}
@@ -4249,7 +4231,7 @@ func fIslower(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISLOWER)
 	}
@@ -4266,7 +4248,7 @@ func fIsalnum(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISALNUM)
 	}
@@ -4283,7 +4265,7 @@ func fIsalpha(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISALPHA)
 	}
@@ -4300,7 +4282,7 @@ func fIscntrl(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISCNTRL)
 	}
@@ -4317,7 +4299,7 @@ func fIsdigit(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISDIGIT)
 	}
@@ -4334,7 +4316,7 @@ func fIsgraph(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISGRAPH)
 	}
@@ -4351,7 +4333,7 @@ func fIsprint(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISPRINT)
 	}
@@ -4368,7 +4350,7 @@ func fIspunct(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISPUNCT)
 	}
@@ -4385,7 +4367,7 @@ func fIsspace(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISSPACE)
 	}
@@ -4402,7 +4384,7 @@ func fIsxdigit(vp *Value) Value {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
-		c = byte(vp.vOctet().get())
+		c = vp.vOctet().get()
 	default:
 		return errorValue(E_ISXDIGIT)
 	}
@@ -4537,7 +4519,6 @@ func fSearch(count int, vals []*Value) Value {
 			if qisneg(start) {
 				start = qzero
 			}
-		} else {
 		}
 	}
 	if end != nil {
@@ -4546,7 +4527,6 @@ func fSearch(count int, vals []*Value) Value {
 		} else {
 			if qrel(end, size) > 0 {
 				end = size
-			} else {
 			}
 		}
 	}
@@ -4678,7 +4658,6 @@ func fRsearch(count int, vals []*Value) Value {
 			if qisneg(start) {
 				start = qzero
 			}
-		} else {
 		}
 	}
 	if end != nil {
@@ -4687,7 +4666,6 @@ func fRsearch(count int, vals []*Value) Value {
 		} else {
 			if qrel(end, size) > 0 {
 				end = size
-			} else {
 			}
 		}
 	}
@@ -5209,7 +5187,7 @@ func fErrno(count int, vals []*Value) Value {
 	result.vType = V_NUM
 	result.vSubtype = V_NOSUBTYPE
 	if count == 0 {
-		olderr = setErrno(NULL_ERRNUM)
+		setErrno(NULL_ERRNUM)
 	} else {
 		vp := vals[0]
 		if vp.vType <= 0 {
@@ -5244,7 +5222,7 @@ func fErrno(count int, vals []*Value) Value {
 
 func fStrerror(count int, vals []*Value) Value {
 	var result Value
-	errnum := NULL_ERRNUM
+	var errnum int
 	result.vType = V_STR
 	result.vSubtype = V_NOSUBTYPE
 	if count == 0 {
@@ -5286,7 +5264,7 @@ func fStrerror(count int, vals []*Value) Value {
 
 func fErrsym(vp *Value) Value {
 	var result Value
-	errnum := NULL_ERRNUM
+	var errnum int
 	result.vSubtype = V_NOSUBTYPE
 	if vp.vType <= 0 || vp.vType == V_NUM {
 		if vp.vType <= 0 {

@@ -368,8 +368,6 @@ func objalloc(index int) *Object {
 	return op
 }
 
-func objfree(op *Object) {}
-
 // objcopy returns a copy of an object.
 func objcopy(op *Object) *Object {
 	np := &Object{oActions: op.oActions, oTable: make([]Value, op.oActions.oaCount)}

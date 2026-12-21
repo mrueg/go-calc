@@ -144,7 +144,6 @@ func copy2octet(vp *Value, op []byte) {
 	var oval uint8
 	oval = 0
 	var h uint32
-	h = 0
 	switch vp.vType {
 	case V_NULL:
 		return
@@ -173,20 +172,20 @@ func copy2octet(vp *Value, op []byte) {
 		}
 		oval = uint8(h)
 	case V_STR:
-		oval = uint8(vp.vStr().at(0))
+		oval = vp.vStr().at(0)
 	case V_BLOCK:
-		oval = uint8(vp.vBlock().data[0])
+		oval = vp.vBlock().data[0]
 	case V_OCTET:
 		oval = vp.vOctet().get()
 	case V_NBLOCK:
 		if vp.vNblock().blk.data == nil {
 			return
 		}
-		oval = uint8(vp.vNblock().blk.data[0])
+		oval = vp.vNblock().blk.data[0]
 	default:
 		mathError("invalid assignment into an OCTET")
 	}
-	op[0] = byte(oval)
+	op[0] = oval
 }
 
 // negvalue: Negate an arbitrary value.
@@ -571,11 +570,11 @@ func andvalue(v1 *Value, v2 *Value, vres *Value) {
 		vres.setStr(charstring(int(v1.vOctet().get() & v2.vOctet().get())))
 		return
 	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) & byte(v2.vOctet().get()))))
+		vres.setStr(charstring(int(v1.vStr().at(0) & v2.vOctet().get())))
 		return
 	case TWOVAL(V_OCTET, V_STR):
 		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & uint8(v2.vStr().at(0)))))
+		vres.setStr(charstring(int(v1.vOctet().get() & v2.vStr().at(0))))
 		return
 	default:
 		if v1.vType != V_OBJ && v2.vType != V_OBJ {
@@ -624,11 +623,11 @@ func orvalue(v1 *Value, v2 *Value, vres *Value) {
 		vres.setStr(charstring(int(v1.vOctet().get() | v2.vOctet().get())))
 		return
 	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) | byte(v2.vOctet().get()))))
+		vres.setStr(charstring(int(v1.vStr().at(0) | v2.vOctet().get())))
 		return
 	case TWOVAL(V_OCTET, V_STR):
 		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() | uint8(v2.vStr().at(0)))))
+		vres.setStr(charstring(int(v1.vOctet().get() | v2.vStr().at(0))))
 		return
 	default:
 		if v1.vType != V_OBJ && v2.vType != V_OBJ {
@@ -668,7 +667,7 @@ func xorvalue(v1 *Value, v2 *Value, vres *Value) {
 	case TWOVAL(V_STR, V_OCTET):
 		if uint64(len(v1.vStr().sStr)) != 0 {
 			vres.setStr(stringcopy(v1.vStr()))
-			vres.vStr().sStr[0] ^= byte(v2.vOctet().get())
+			vres.vStr().sStr[0] ^= v2.vOctet().get()
 		} else {
 			vres.setStr(charstring(int(v2.vOctet().get())))
 		}
@@ -676,7 +675,7 @@ func xorvalue(v1 *Value, v2 *Value, vres *Value) {
 	case TWOVAL(V_OCTET, V_STR):
 		if uint64(len(v2.vStr().sStr)) != 0 {
 			vres.setStr(stringcopy(v2.vStr()))
-			vres.vStr().sStr[0] ^= byte(v1.vOctet().get())
+			vres.vStr().sStr[0] ^= v1.vOctet().get()
 		} else {
 			vres.setStr(charstring(int(v1.vOctet().get())))
 		}
@@ -764,11 +763,11 @@ func setminusvalue(v1 *Value, v2 *Value, vres *Value) {
 		vres.setStr(stringdiff(v1.vStr(), v2.vStr()))
 		return
 	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) & byte(^v2.vOctet().get()))))
+		vres.setStr(charstring(int(v1.vStr().at(0) & ^v2.vOctet().get())))
 		return
 	case TWOVAL(V_OCTET, V_STR):
 		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & uint8(^v2.vStr().at(0)))))
+		vres.setStr(charstring(int(v1.vOctet().get() & ^v2.vStr().at(0))))
 		return
 	case TWOVAL(V_OCTET, V_OCTET):
 		vres.vType = V_STR
@@ -822,7 +821,6 @@ func apprvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		return
 	}
 	var e *Number
-	e = nil
 	switch v2.vType {
 	case V_NUM:
 		e = v2.vNum()
@@ -1992,7 +1990,7 @@ func testvalue(vp *Value) bool {
 // comparevalue: Compare two values for equality.
 // Returns true if the two values differ.
 func comparevalue(v1 *Value, v2 *Value) bool {
-	r := b2i(false)
+	var r int
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		val := objcall(OBJ_CMP, v1, v2, NULL_VALUE)
 		return val.vInt() != 0
@@ -2005,7 +2003,7 @@ func comparevalue(v1 *Value, v2 *Value) bool {
 			return v1.vOctet().get() != v2.vOctet().get()
 		}
 		if v2.vType == V_STR {
-			return v1.vOctet().get() != uint8(v2.vStr().at(0)) || uint64(len(v2.vStr().sStr)) != 1
+			return v1.vOctet().get() != v2.vStr().at(0) || uint64(len(v2.vStr().sStr)) != 1
 		}
 		if v2.vType != V_NUM || qisfrac(v2.vNum()) || qisneg(v2.vNum()) || zhalves(v2.vNum().num) > 1 {
 			return true
@@ -2174,7 +2172,7 @@ func relvalue(v1 *Value, v2 *Value, vres *Value) {
 		case V_STR:
 			r = stringrel(v1.vStr(), v2.vStr())
 		case V_OCTET:
-			r = int(uint8(v1.vStr().at(0)) - v2.vOctet().get())
+			r = int(v1.vStr().at(0) - v2.vOctet().get())
 			if r == 0 {
 				if uint64(len(v1.vStr().sStr)) == 0 {
 					r = -1
@@ -2197,7 +2195,7 @@ func relvalue(v1 *Value, v2 *Value, vres *Value) {
 		case V_OCTET:
 			r = int(v1.vOctet().get() - v2.vOctet().get())
 		case V_STR:
-			r = int(v1.vOctet().get() - uint8(v2.vStr().at(0)))
+			r = int(v1.vOctet().get() - v2.vStr().at(0))
 			if r == 0 {
 				if uint64(len(v2.vStr().sStr)) == 0 {
 					r = 1

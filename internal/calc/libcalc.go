@@ -55,7 +55,6 @@ var (
 	dFlag          bool
 	cFlag          bool
 	iFlag          bool
-	sFlag          bool
 	calcpath       string
 	calcrc         string
 	calcbindings   string
@@ -71,7 +70,6 @@ var (
 	abortNow       bool
 	calcErrMsg     string
 	calcWarnMsg    string
-	calcWarnCnt    int
 
 	calcPrintScanerrMsg  = true
 	calcPrintScanwarnMsg = true

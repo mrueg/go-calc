@@ -526,7 +526,6 @@ func scanerror(skip int, format string, args ...any) {
 
 // warning reports questionable input.
 func warning(format string, args ...any) {
-	calcWarnCnt++
 	calcWarnMsg = locate(fmt.Sprintf(format, args...))
 	if calcPrintScanwarnMsg {
 		stdout.flush()

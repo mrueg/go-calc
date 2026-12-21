@@ -1,7 +1,5 @@
 package calc
 
-import "math/big"
-
 var (
 	labels     []*Label
 	labelnames StringHead
@@ -104,7 +102,7 @@ func addnumber(str string) int { return addqconstant(str2q(str)) }
 
 // addqconstant returns the index of a constant, adding it if needed.
 func addqconstant(q *Number) int {
-	key := (*big.Int)(q.num).Text(62) + "/" + (*big.Int)(q.den).Text(62)
+	key := q.num.Text(62) + "/" + q.den.Text(62)
 	if i, ok := constindex[key]; ok {
 		return i
 	}

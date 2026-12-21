@@ -132,7 +132,7 @@ func randomhash(state *Random, val uint32) uint32 {
 		return V_RANDOM + val
 	}
 	val += V_RANDOM
-	val = quasiFnv(uint32(state.buffer)+uint32(state.bits), val)
+	val = quasiFnv(state.buffer+uint32(state.bits), val)
 	if state.r != nil {
 		val = fnvZhash(state.r, val)
 	}

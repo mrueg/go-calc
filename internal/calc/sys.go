@@ -13,7 +13,7 @@ func rusageTimes() (us, uu, ss, su int64, ok bool) {
 	if syscall.Getrusage(syscall.RUSAGE_SELF, &r) != nil {
 		return 0, 0, 0, 0, false
 	}
-	return int64(r.Utime.Sec), int64(r.Utime.Usec), int64(r.Stime.Sec), int64(r.Stime.Usec), true
+	return int64(r.Utime.Sec), int64(r.Utime.Usec), int64(r.Stime.Sec), int64(r.Stime.Usec), true //nolint:unconvert // the field type depends on the architecture
 }
 
 func tvToQ(sec, usec int64) *Number {
@@ -34,7 +34,6 @@ func isgraph(c byte) bool { return c > 32 && c < 127 }
 func isprint(c byte) bool { return c >= 32 && c < 127 }
 func ispunct(c byte) bool { return isgraph(c) && !isalnum(c) }
 func isspace(c byte) bool { return c == ' ' || c >= '\t' && c <= '\r' }
-func isspacei(c int) bool { return c >= 0 && c < 256 && isspace(byte(c)) }
 
 // csleep sleeps like sleep(3); an interrupt ends it early and the
 // remaining seconds are returned.

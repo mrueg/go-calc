@@ -94,8 +94,8 @@ func pageFile(stream *File) {
 		return
 	}
 	w := bufio.NewWriter(os.Stdout)
-	w.WriteString(text.String())
-	w.Flush()
+	_, _ = w.WriteString(text.String())
+	_ = w.Flush()
 }
 
 // givehelp shows the help file for a topic.

@@ -1,39 +1,5 @@
 package calc
 
-// cmappr: complex multiple approximation
-//
-// Approximate a number to nearest multiple of a given real number. Whether
-// rounding is down, up, etc. is determined by rnd.
-//
-// This function is useful to round a result to the nearest epsilon:
-//
-//	COMPLEX *c;             (* complex number to round to nearest epsilon *)
-//	NUMBER *eps;            (* epsilon rounding precision *)
-//	COMPLEX *res;           (* c rounded to nearest epsilon *)
-//	long rnd = 24L;         (* a common rounding mode *)
-//	bool ok_to_free;        (* true ==> free c, false ==> do not free c *)
-//
-//	...
-//
-//	res = cmappr(c, eps, ok_to_free);
-//
-// given:
-//
-//	c       pointer to COMPLEX value to round
-//	e       pointer to NUMBER multiple
-//	rnd     rounding mode
-//	cfree   true ==> free c, false ==> do not free c
-//
-// returns:
-//
-//	allocated pointer to COMPLEX multiple of e approximation of c
-func cmappr(c *Complex, e *Number, rnd int, cfree bool) *Complex {
-	r := comalloc()
-	r.real = qmappr(c.real, e, rnd)
-	r.imag = qmappr(c.imag, e, rnd)
-	return r
-}
-
 // cAdd: Add two complex numbers.
 func cAdd(c1 *Complex, c2 *Complex) *Complex {
 	if ciszero(c1) {
@@ -247,32 +213,6 @@ func cFrac(c *Complex) *Complex {
 	return r
 }
 
-// cConj: Take the conjugate of a complex number.
-// This negates the complex part.
-func cConj(c *Complex) *Complex {
-	if cisreal(c) {
-		return c
-	}
-	r := comalloc()
-	if !qiszero(c.real) {
-		r.real = c.real
-	}
-	r.imag = qneg(c.imag)
-	return r
-}
-
-// cReal: Return the real part of a complex number.
-func cReal(c *Complex) *Complex {
-	if cisreal(c) {
-		return c
-	}
-	r := comalloc()
-	if !qiszero(c.real) {
-		r.real = c.real
-	}
-	return r
-}
-
 // cToQ: convert a real part of a COMPLEX to a NUMBER
 //
 // given:
@@ -296,9 +236,7 @@ func cReal(c *Complex) *Complex {
 //	        q = c_to_q(c, ok_to_free);
 //	}
 func cToQ(c *Complex, cfree bool) *Number {
-	r := qalloc()
-	r = c.real
-	return r
+	return c.real
 }
 
 // qToC: convert a NUMBER into an allocated COMPLEX
@@ -314,16 +252,6 @@ func qToC(q *Number) *Complex {
 	res := comalloc()
 	res.real = q
 	return res
-}
-
-// cImag: Return the imaginary part of a complex number as a real.
-func cImag(c *Complex) *Complex {
-	if cisreal(c) {
-		return czero
-	}
-	r := comalloc()
-	r.real = c.imag
-	return r
 }
 
 // cAddq: Add a real number to a complex number.
@@ -424,14 +352,4 @@ func cCmp(c1 *Complex, c2 *Complex) bool {
 		i = qcmp(c1.imag, c2.imag)
 	}
 	return i
-}
-
-// cRel: Compare two complex numbers and return a complex number with real and
-// imaginary parts -1, 0 or 1 indicating relative values of the real and
-// imaginary parts of the two numbers.
-func cRel(c1 *Complex, c2 *Complex) *Complex {
-	c := comalloc()
-	c.real = itoq(qrel(c1.real, c2.real))
-	c.imag = itoq(qrel(c1.imag, c2.imag))
-	return c
 }

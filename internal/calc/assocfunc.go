@@ -205,11 +205,6 @@ func assocalloc(initsize int) *Assoc {
 	return &Assoc{aSize: initsize, aTable: make([]*AssocElem, initsize)}
 }
 
-func assocfree(ap *Assoc) {
-	ap.aTable = nil
-	ap.aCount = 0
-}
-
 // assocprint prints an association with up to maxPrint elements.
 func assocprint(ap *Assoc, maxPrint int) {
 	plural := tern(ap.aCount == 1, "", "s")

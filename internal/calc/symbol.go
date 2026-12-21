@@ -58,18 +58,6 @@ func findglobal(name string) *Global {
 	return best
 }
 
-// globalname: Return the name of a global variable given its address.
-//
-// given:
-//
-//	sp              address of global pointer
-func globalname(sp *Global) string {
-	if sp != nil {
-		return sp.gName
-	}
-	return ""
-}
-
 // showglobals: Show the value of all real-number valued global variables, displaying
 // only the head and tail of very large numerators and denominators.
 // Static variables are not included.
