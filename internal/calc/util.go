@@ -1,6 +1,9 @@
 package calc
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 // b2i converts a bool to the integers 0 and 1.
 func b2i(b bool) int {
@@ -49,15 +52,12 @@ func at(s string, i int) byte {
 }
 
 func isdigit(c byte) bool  { return c >= '0' && c <= '9' }
-func isletter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 func isxdigit(c byte) bool { return isdigit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
 
 // cstr returns the part of b in front of the first NUL.
 func cstr(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
 	}
 	return string(b)
 }
@@ -74,12 +74,4 @@ func nextp[T any](s *[]T) *T {
 	p := &(*s)[0]
 	*s = (*s)[1:]
 	return p
-}
-
-// sat returns byte i of s, or 0 past its end like the NUL of a C string.
-func sat(s string, i int) byte {
-	if i < len(s) {
-		return s[i]
-	}
-	return 0
 }

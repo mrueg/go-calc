@@ -46,8 +46,7 @@ func fileInit() {
 	files[2] = FileIO{id: FILEID_STDERR, fp: stderr, name: "(stderr)", writing: true, action: 'w', mode: "w"}
 	for i := 0; i < 3; i++ {
 		if st, err := files[i].fp.stat(); err == nil {
-			files[i].dev = uint64(st.Dev)   //nolint:unconvert // the field type depends on the architecture
-			files[i].inode = uint64(st.Ino) //nolint:unconvert // the field type depends on the architecture
+			files[i].dev, files[i].inode = devIno(&st)
 		}
 		ioindex[i] = i
 	}
@@ -58,7 +57,8 @@ func fileInit() {
 // initFileio fills in a file table entry.
 func initFileio(fiop *FileIO, name, mode string, id int, fp *File) {
 	st, _ := fp.stat()
-	*fiop = FileIO{id: id, fp: fp, name: name, dev: uint64(st.Dev), inode: uint64(st.Ino)} //nolint:unconvert // the field type depends on the architecture
+	dev, ino := devIno(&st)
+	*fiop = FileIO{id: id, fp: fp, name: name, dev: dev, inode: ino}
 	modestr := ""
 	if mode != "" {
 		switch mode[0] {
@@ -143,13 +143,7 @@ func reopenid(id int, mode, name string) int {
 	}
 	var fiop *FileIO
 	var fp *File
-	i := 3
-	for ; i < idnum; i++ {
-		fiop = &files[ioindex[i]]
-		if fiop.id == id {
-			break
-		}
-	}
+	i := ioslot(id, 3)
 	if i == idnum {
 		if name == "" {
 			eprintf("File not open, need file name\n")
@@ -170,6 +164,7 @@ func reopenid(id int, mode, name string) int {
 		idnum++
 		fiop.id = id
 	} else {
+		fiop = &files[ioindex[i]]
 		fiop.fp.close()
 		if name == "" {
 			fp = fOpen(fiop.name, mode)
@@ -192,23 +187,28 @@ func reopenid(id int, mode, name string) int {
 	return id
 }
 
+// ioslot returns the position in ioindex of the open file id, searching
+// from position from, or idnum if it is not open.
+func ioslot(id, from int) int {
+	for i := from; i < idnum; i++ {
+		if files[ioindex[i]].id == id {
+			return i
+		}
+	}
+	return idnum
+}
+
 // findid returns the entry of an open file, nil if there is none.  If
 // writable is 1 or 0, the file must be open for writing or reading.
 func findid(id int, writable int) *FileIO {
 	if id < 0 || id > lastid {
 		return nil
 	}
-	var fiop *FileIO
-	i := 0
-	for ; i < idnum; i++ {
-		fiop = &files[ioindex[i]]
-		if fiop.id == id {
-			break
-		}
-	}
+	i := ioslot(id, 0)
 	if i == idnum {
 		return nil
 	}
+	fiop := &files[ioindex[i]]
 	if writable >= 0 {
 		if writable != 0 && !fiop.writing || writable == 0 && !fiop.reading {
 			return nil
@@ -232,17 +232,11 @@ func closeid(id int) int {
 	if id == FILEID_STDIN || id == FILEID_STDOUT || id == FILEID_STDERR {
 		mathError("Cannot close stdin, stdout, or stderr")
 	}
-	var fiop *FileIO
-	i := 3
-	for ; i < idnum; i++ {
-		fiop = &files[ioindex[i]]
-		if fiop.id == id {
-			break
-		}
-	}
+	i := ioslot(id, 3)
 	if i == idnum {
 		return 1
 	}
+	fiop := &files[ioindex[i]]
 	idnum--
 	for ; i < idnum; i++ {
 		ioindex[i] = ioindex[i+1]
@@ -447,19 +441,7 @@ func printid(id int, flags int) int {
 }
 
 // octetString returns the bytes from an octet up to the next NUL.
-func octetString(o Octet) string {
-	switch {
-	case o.str != nil:
-		if o.i < len(o.str.sStr) {
-			return cstr(o.str.sStr[o.i:])
-		}
-	case o.blk != nil:
-		if o.i < len(o.blk.data) {
-			return cstr(o.blk.data[o.i:])
-		}
-	}
-	return ""
-}
+func octetString(o Octet) string { return string(octetCString(o)) }
 
 // printformatted prints a value for idprintf.
 func printformatted(vp *Value, printstring, printchar bool) {
@@ -797,7 +779,7 @@ func showfiles() {
 			printf("Bad fstat for file %d\n", fiop.id)
 			sizes[i] = -1
 		} else {
-			inodes[i] = uint64(st.Ino) //nolint:unconvert // the field type depends on the architecture
+			_, inodes[i] = devIno(&st)
 			sizes[i] = st.Size
 		}
 	}

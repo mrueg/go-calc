@@ -31,6 +31,12 @@ var errInterrupt = errors.New("interrupt")
 type ttyReader struct{ r io.Reader }
 
 func (t ttyReader) Read(p []byte) (int, error) {
+	// An interrupt that came after other input in the last read is
+	// reported now, without waiting for more input.
+	if histPendingInterrupt {
+		histPendingInterrupt = false
+		return 0, errInterrupt
+	}
 	n, err := t.r.Read(p)
 	for i, c := range p[:n] {
 		if c == 3 {
@@ -40,10 +46,6 @@ func (t ttyReader) Read(p []byte) (int, error) {
 			}
 			return 0, errInterrupt
 		}
-	}
-	if histPendingInterrupt {
-		histPendingInterrupt = false
-		return 0, errInterrupt
 	}
 	return n, err
 }
@@ -57,7 +59,7 @@ var histInited bool
 // histInit prepares the line editor and reads the history file.  Like C
 // calc, it keeps the terminal without echo and line buffering for the whole
 // session; interrupts still raise a signal while a calculation runs.
-func histInit(bindings string) {
+func histInit() {
 	if histInited {
 		return
 	}
@@ -68,7 +70,7 @@ func histInit(bindings string) {
 	if calcHistory == "" {
 		return
 	}
-	f, err := os.Open(calcHistory)
+	f, err := openRaw(calcHistory, os.O_RDONLY)
 	if err != nil {
 		return
 	}
@@ -81,8 +83,6 @@ func histInit(bindings string) {
 	}
 }
 
-func histInterrupt() {}
-
 // histCanedit is set while the terminal is in calc's mode.
 var histCanedit bool
 
@@ -92,7 +92,7 @@ func histGetline(prompt string) string {
 	// As in C, the history is set up when it is first used, which is
 	// later than at startup when calc switches to the terminal (-i).
 	if !histInited {
-		histInit(calcbindings)
+		histInit()
 	}
 	stdout.flush()
 	fd := int(os.Stdin.Fd())
@@ -104,29 +104,42 @@ func histGetline(prompt string) string {
 		return plainGetline(prompt)
 	}
 	defer func() { _ = term.Restore(fd, state) }()
-	if histTerminal == nil {
-		histTerminal = term.NewTerminal(struct {
-			io.Reader
-			io.Writer
-		}{ttyReader{os.Stdin}, os.Stdout}, "")
-		for _, l := range histLines {
-			histTerminal.History.Add(l)
+	histPendingInterrupt = false
+	for {
+		if histTerminal == nil {
+			histTerminal = term.NewTerminal(struct {
+				io.Reader
+				io.Writer
+			}{ttyReader{os.Stdin}, os.Stdout}, "")
+			for _, l := range histLines {
+				histTerminal.History.Add(l)
+			}
+		}
+		histTerminal.SetPrompt(prompt)
+		line, err := histTerminal.ReadLine()
+		switch {
+		case err == nil:
+			return line + "\n"
+		case err == errInterrupt:
+			// Start over with an empty line, and abort like an
+			// interrupt at the prompt does in C calc.
+			histTerminal = nil
+			_ = term.Restore(fd, state)
+			calcInterrupt("\nABORT")
+		case err == io.EOF && conf.ctrlD == CTRL_D_NEVER_EOF:
+			// The editor keeps the ^D it stopped at; a new one
+			// starts over with the empty line.
+			histTerminal = nil
+		default:
+			// ^D on an empty line, or the terminal is gone: quit as
+			// C's quit_calc does.
+			histTerminal = nil
+			_ = term.Restore(fd, state)
+			histTerm()
+			printf("\n")
+			panic(exitCode(0))
 		}
 	}
-	histTerminal.SetPrompt(prompt)
-	histPendingInterrupt = false
-	line, err := histTerminal.ReadLine()
-	if err == errInterrupt {
-		// Start over with an empty line, and abort like an interrupt
-		// at the prompt does in C calc.
-		histTerminal = nil
-		_ = term.Restore(fd, state)
-		calcInterrupt("\nABORT")
-	}
-	if err != nil {
-		return ""
-	}
-	return line + "\n"
 }
 
 // plainGetline reads a line from standard input without editing.

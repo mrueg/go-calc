@@ -18,46 +18,49 @@ func (v *Value) vAddr() *Value  { x, _ := v.p.(*Value); return x }
 
 // isNilNumber reports whether the number in v is missing, whether v holds a
 // real or a complex number.  It stands for C's test of v_num or v_com
-// against NULL, which share a union.
-func (v *Value) isNilNumber() bool {
-	switch x := v.p.(type) {
-	case *Number:
-		return x == nil
-	case *Complex:
-		return x == nil
+// against NULL, which share a union; the setters store a nil pointer as nil.
+func (v *Value) isNilNumber() bool { return v.p == nil }
+
+func (v *Value) vStr() *String    { x, _ := v.p.(*String); return x }
+func (v *Value) vMat() *Matrix    { x, _ := v.p.(*Matrix); return x }
+func (v *Value) vList() *List     { x, _ := v.p.(*List); return x }
+func (v *Value) vAssoc() *Assoc   { x, _ := v.p.(*Assoc); return x }
+func (v *Value) vObj() *Object    { x, _ := v.p.(*Object); return x }
+func (v *Value) vRand() *Rand     { x, _ := v.p.(*Rand); return x }
+func (v *Value) vRandom() *Random { x, _ := v.p.(*Random); return x }
+func (v *Value) vConfig() *Config { x, _ := v.p.(*Config); return x }
+func (v *Value) vHash() *Hash     { x, _ := v.p.(*Hash); return x }
+func (v *Value) vBlock() *Block   { x, _ := v.p.(*Block); return x }
+func (v *Value) vOctet() Octet    { x, _ := v.p.(Octet); return x }
+func (v *Value) vNblock() *Nblock { x, _ := v.p.(*Nblock); return x }
+
+// setp stores the pointer x in v, a nil pointer as nil, so that a missing
+// value is always v.p == nil whatever its type.
+func setp[T any](v *Value, x *T) {
+	if x == nil {
+		v.p = nil
+	} else {
+		v.p = x
 	}
-	return v.p == nil
 }
 
-func (v *Value) vStr() *String       { x, _ := v.p.(*String); return x }
-func (v *Value) vMat() *Matrix       { x, _ := v.p.(*Matrix); return x }
-func (v *Value) vList() *List        { x, _ := v.p.(*List); return x }
-func (v *Value) vAssoc() *Assoc      { x, _ := v.p.(*Assoc); return x }
-func (v *Value) vObj() *Object       { x, _ := v.p.(*Object); return x }
-func (v *Value) vRand() *Rand        { x, _ := v.p.(*Rand); return x }
-func (v *Value) vRandom() *Random    { x, _ := v.p.(*Random); return x }
-func (v *Value) vConfig() *Config    { x, _ := v.p.(*Config); return x }
-func (v *Value) vHash() *Hash        { x, _ := v.p.(*Hash); return x }
-func (v *Value) vBlock() *Block      { x, _ := v.p.(*Block); return x }
-func (v *Value) vOctet() Octet       { x, _ := v.p.(Octet); return x }
-func (v *Value) vNblock() *Nblock    { x, _ := v.p.(*Nblock); return x }
 func (v *Value) setInt(x int)        { v.i = x }
 func (v *Value) setFile(x int)       { v.i = x }
-func (v *Value) setNum(x *Number)    { v.p = x }
-func (v *Value) setCom(x *Complex)   { v.p = x }
-func (v *Value) setAddr(x *Value)    { v.p = x }
-func (v *Value) setStr(x *String)    { v.p = x }
-func (v *Value) setMat(x *Matrix)    { v.p = x }
-func (v *Value) setList(x *List)     { v.p = x }
-func (v *Value) setAssoc(x *Assoc)   { v.p = x }
-func (v *Value) setObj(x *Object)    { v.p = x }
-func (v *Value) setRand(x *Rand)     { v.p = x }
-func (v *Value) setRandom(x *Random) { v.p = x }
-func (v *Value) setConfig(x *Config) { v.p = x }
-func (v *Value) setHash(x *Hash)     { v.p = x }
-func (v *Value) setBlock(x *Block)   { v.p = x }
+func (v *Value) setNum(x *Number)    { setp(v, x) }
+func (v *Value) setCom(x *Complex)   { setp(v, x) }
+func (v *Value) setAddr(x *Value)    { setp(v, x) }
+func (v *Value) setStr(x *String)    { setp(v, x) }
+func (v *Value) setMat(x *Matrix)    { setp(v, x) }
+func (v *Value) setList(x *List)     { setp(v, x) }
+func (v *Value) setAssoc(x *Assoc)   { setp(v, x) }
+func (v *Value) setObj(x *Object)    { setp(v, x) }
+func (v *Value) setRand(x *Rand)     { setp(v, x) }
+func (v *Value) setRandom(x *Random) { setp(v, x) }
+func (v *Value) setConfig(x *Config) { setp(v, x) }
+func (v *Value) setHash(x *Hash)     { setp(v, x) }
+func (v *Value) setBlock(x *Block)   { setp(v, x) }
 func (v *Value) setOctet(x Octet)    { v.p = x }
-func (v *Value) setNblock(x *Nblock) { v.p = x }
+func (v *Value) setNblock(x *Nblock) { setp(v, x) }
 
 // String is a calc string.  Strings may contain NUL bytes, and their
 // contents may be changed in place by assignments to octets.
@@ -72,28 +75,27 @@ type Octet struct {
 	i   int
 }
 
-func (o Octet) get() uint8 {
+// buf returns the bytes the octet points into.
+func (o Octet) buf() []byte {
 	if o.str != nil {
-		if o.i < len(o.str.sStr) {
-			return o.str.sStr[o.i]
-		}
-		return 0
+		return o.str.sStr
 	}
-	if o.blk != nil && o.i < len(o.blk.data) {
-		return o.blk.data[o.i]
+	if o.blk != nil {
+		return o.blk.data
+	}
+	return nil
+}
+
+func (o Octet) get() uint8 {
+	if b := o.buf(); o.i < len(b) {
+		return b[o.i]
 	}
 	return 0
 }
 
 func (o Octet) set(c uint8) {
-	if o.str != nil {
-		if o.i < len(o.str.sStr) {
-			o.str.sStr[o.i] = c
-		}
-		return
-	}
-	if o.blk != nil && o.i < len(o.blk.data) {
-		o.blk.data[o.i] = c
+	if b := o.buf(); o.i < len(b) {
+		b[o.i] = c
 	}
 }
 
@@ -194,11 +196,8 @@ func (o Octet) diff(o2 Octet) int { return o.i - o2.i }
 
 // ptr returns the address of the octet, for printing.
 func (o Octet) ptr() *byte {
-	switch {
-	case o.str != nil && o.i < len(o.str.sStr):
-		return &o.str.sStr[o.i]
-	case o.blk != nil && o.i < len(o.blk.data):
-		return &o.blk.data[o.i]
+	if b := o.buf(); o.i < len(b) {
+		return &b[o.i]
 	}
 	return nil
 }

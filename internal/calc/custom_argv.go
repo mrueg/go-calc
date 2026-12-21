@@ -20,10 +20,7 @@ func cArgv(name string, count int, vals []*Value) Value {
 			printf("\tsize=%d\tsizeof=%d\n", elmCount(vals[i]), lsizeof(vals[i]))
 		}
 	}
-	var result Value
-	result.vType = V_NUM
-	result.setNum(itoq(count))
-	return result
+	return numValue(itoq(count))
 }
 
 // custType2str names a value type as the custom functions do.

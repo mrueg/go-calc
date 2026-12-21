@@ -26,10 +26,7 @@ func cPmodm127(name string, count int, vals []*Value) Value {
 	if r.Cmp(q) >= 0 {
 		r.Mod(r, q)
 	}
-	var result Value
 	n := qalloc()
 	n.num = r
-	result.vType = V_NUM
-	result.setNum(n)
-	return result
+	return numValue(n)
 }

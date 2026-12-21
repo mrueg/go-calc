@@ -3,8 +3,10 @@ package calc
 import (
 	"os"
 	"os/exec"
+	"path"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,14 +28,27 @@ func pfeError(custname string, line int, what string, err error) {
 	mathError("%s: u_pfe.c: %d: %s%s", custname, line, what, strerror(errnoOf(err)))
 }
 
-func pfeNum(n int) Value {
-	var v Value
-	v.vType = V_NUM
-	v.setNum(itoq(n))
-	return v
+func pfeNum(n int) Value { return numValue(itoq(n)) }
+
+// pfeArgRequire raises an error if argument idx (counted from 0) of a
+// custom function was not given.
+func pfeArgRequire(custname string, vals []*Value, idx int, name string) {
+	if idx >= len(vals) {
+		mathError("%s: argument %d (%s) is required", custname, idx+1, name)
+	}
+}
+
+// pfeFdSet adds fd to a descriptor set for select, which holds only
+// descriptors below FD_SETSIZE.
+func pfeFdSet(custname string, fds *unix.FdSet, fd int) {
+	if fd < 0 || fd >= 8*int(unsafe.Sizeof(*fds)) {
+		mathError("%s: descriptor %d is out of range for select", custname, fd)
+	}
+	fds.Set(fd)
 }
 
 func pfeTypeRequire(custname string, vals []*Value, idx int, name string, wanted int) {
+	pfeArgRequire(custname, vals, idx, name)
 	if vals[idx].vType != wanted {
 		mathError("%s: argment %d (%s) must be of type %s (%s given)", custname, idx+1, name,
 			custType2str(wanted), custType2str(vals[idx].vType))
@@ -41,6 +56,7 @@ func pfeTypeRequire(custname string, vals []*Value, idx int, name string, wanted
 }
 
 func pfeRefTypeRequire(custname string, vals []*Value, idx int, name string, wanted int) {
+	pfeArgRequire(custname, vals, idx, name)
 	if vals[idx].vType != V_VPTR {
 		mathError("%s: argment %d (%s) must be address (%s given) of type %s", custname, idx+1, name,
 			custType2str(vals[idx].vType), custType2str(wanted))
@@ -236,6 +252,9 @@ func uPfeRead(name string, count int, vals []*Value) Value {
 	strl := pfeReadStrlDflt
 	if count >= 2 {
 		strl = pfeGetLong("read", vals, 1, "count")
+		if strl < 0 {
+			mathError("read: argument 2 (count) must not be negative")
+		}
 	}
 	buf := make([]byte, strl)
 	r, err := unix.Read(pfeGetLong("read", vals, 0, "fd"), buf)
@@ -247,18 +266,8 @@ func uPfeRead(name string, count int, vals []*Value) Value {
 	}
 	var result Value
 	result.vType = V_STR
-	result.setStr(makestring(cstring(buf[:r])))
+	result.setStr(makestring(cstr(buf[:r])))
 	return result
-}
-
-// cstring returns the bytes of b up to the first NUL, as a C string.
-func cstring(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
-	}
-	return string(b)
 }
 
 // pfeFdList reads an optional address of a list of descriptors into fds.
@@ -286,7 +295,7 @@ func pfeFdList(custname string, count int, vals []*Value, idx *int, name string,
 		if *setsize < i+1 {
 			*setsize = i + 1
 		}
-		fds.Set(i)
+		pfeFdSet(custname, fds, i)
 		s++
 	}
 	return list
@@ -390,6 +399,9 @@ func uPfePoll(name string, count int, vals []*Value) Value {
 				custType2str(el.eValue.vType))
 		}
 		elEl := el.eValue.vList().lFirst
+		if elEl == nil {
+			mathError("%s: argument %d (%s) element %d must not be empty", custname, 1, iName, s)
+		}
 		if elEl.eValue.vType != V_NUM {
 			mathError("%s: argument %d (%s) element %d element %d must be of type number (%s given)", custname, 1, iName, s, 1,
 				custType2str(elEl.eValue.vType))
@@ -583,8 +595,8 @@ func uPfePread(name string, count int, vals []*Value) Value {
 	out := pfeGetLong(custname, vals, 1, "out")
 	errfd := pfeGetLong(custname, vals, 2, "err")
 	var rbs unix.FdSet
-	rbs.Set(out)
-	rbs.Set(errfd)
+	pfeFdSet(custname, &rbs, out)
+	pfeFdSet(custname, &rbs, errfd)
 	ssz := max(out, errfd, 0)
 	var o, e []byte
 	eoo, eoe := false, false
@@ -602,7 +614,7 @@ func uPfePread(name string, count int, vals []*Value) Value {
 		if rcs.IsSet(out) {
 			r, err := unix.Read(out, buf)
 			if err != nil {
-				mathError("%s: u_pfe.c: %d: (out, %d) read: %s", custname, 1728, len(cstring(o)), strerror(errnoOf(err)))
+				mathError("%s: u_pfe.c: %d: (out, %d) read: %s", custname, 1728, len(cstr(o)), strerror(errnoOf(err)))
 			}
 			if r > 0 {
 				o = append(o, buf[:r]...)
@@ -615,7 +627,7 @@ func uPfePread(name string, count int, vals []*Value) Value {
 		if rcs.IsSet(errfd) {
 			r, err := unix.Read(errfd, buf)
 			if err != nil {
-				mathError("%s: u_pfe.c: %d: (err, %d) read: %s", custname, 1747, len(cstring(e)), strerror(errnoOf(err)))
+				mathError("%s: u_pfe.c: %d: (err, %d) read: %s", custname, 1747, len(cstr(e)), strerror(errnoOf(err)))
 			}
 			if r > 0 {
 				e = append(e, buf[:r]...)
@@ -652,7 +664,7 @@ func uPfePread(name string, count int, vals []*Value) Value {
 	for _, b := range [][]byte{o, e} {
 		var sv Value
 		sv.vType = V_STR
-		sv.setStr(makestring(cstring(b)))
+		sv.setStr(makestring(cstr(b)))
 		insertlistlast(list, &sv)
 	}
 	var result Value
@@ -674,10 +686,7 @@ func uVaddGetcwd(name string, count int, vals []*Value) Value {
 	if err != nil {
 		pfeError("getcwd", 1862, "", err)
 	}
-	var result Value
-	result.vType = V_STR
-	result.setStr(makestring(dir))
-	return result
+	return pfeStrIndex(dir)
 }
 
 func uVaddInputname(name string, count int, vals []*Value) Value {
@@ -685,28 +694,11 @@ func uVaddInputname(name string, count int, vals []*Value) Value {
 	if buf == "" {
 		buf = tern(inputisterminal(), "<terminal>", "<anonymous>")
 	}
-	var result Value
-	result.vType = V_STR
-	result.setStr(makenewstring(buf))
-	return result
+	return pfeStrIndex(buf)
 }
 
-// posixBasename and posixDirname behave like basename(3) and dirname(3)
-// from libgen.h.
-func posixBasename(p string) string {
-	if p == "" {
-		return "."
-	}
-	p = strings.TrimRight(p, "/")
-	if p == "" {
-		return "/"
-	}
-	if i := strings.LastIndexByte(p, '/'); i >= 0 {
-		p = p[i+1:]
-	}
-	return p
-}
-
+// posixDirname behaves like dirname(3) from libgen.h.  basename(3) is
+// path.Base, but path.Dir would also clean the path.
 func posixDirname(p string) string {
 	if p == "" {
 		return "."
@@ -728,16 +720,10 @@ func posixDirname(p string) string {
 
 func uVaddBasename(name string, count int, vals []*Value) Value {
 	pfeTypeRequire("basename", vals, 0, "path", V_STR)
-	var result Value
-	result.vType = V_STR
-	result.setStr(makenewstring(posixBasename(vals[0].vStr().text())))
-	return result
+	return pfeStrIndex(path.Base(vals[0].vStr().text()))
 }
 
 func uVaddDirname(name string, count int, vals []*Value) Value {
 	pfeTypeRequire("dirname", vals, 0, "path", V_STR)
-	var result Value
-	result.vType = V_STR
-	result.setStr(makenewstring(posixDirname(vals[0].vStr().text())))
-	return result
+	return pfeStrIndex(posixDirname(vals[0].vStr().text()))
 }

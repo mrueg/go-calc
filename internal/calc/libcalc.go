@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // Run states of the calculator.
@@ -57,7 +59,6 @@ var (
 	iFlag          bool
 	calcpath       string
 	calcrc         string
-	calcbindings   string
 	home           string
 	pager          string
 	shell          string
@@ -194,33 +195,33 @@ func xdgBase(env string, mode uint32) string {
 	return base
 }
 
-const (
-	X_OK = 1
-	W_OK = 2
-)
+// getenvOr returns the value of an environment variable, or def if it is
+// not set or empty.
+func getenvOr(name, def string) string {
+	if v := getenv(name); v != "" {
+		return v
+	}
+	return def
+}
 
 // initenv sets the paths and programs from the environment.
 func initenv() {
 	if c := getenv("CALCPATH"); c != "" {
 		calcpath = c
-	} else if d, c := xdgBase("XDG_DATA_HOME", X_OK), xdgBase("XDG_CONFIG_HOME", X_OK); d != "" && c != "" {
+	} else if d, c := xdgBase("XDG_DATA_HOME", unix.X_OK), xdgBase("XDG_CONFIG_HOME", unix.X_OK); d != "" && c != "" {
 		calcpath = ".:./cal:" + d + "/calc:" + c + "/calc:" + defaultSharedir + ":" + defaultSharedir + "/custom"
 	} else {
 		calcpath = defaultCalcpath
 	}
 	if c := getenv("CALCRC"); c != "" {
 		calcrc = c
-	} else if c := xdgBase("XDG_CONFIG_HOME", X_OK); c != "" {
+	} else if c := xdgBase("XDG_CONFIG_HOME", unix.X_OK); c != "" {
 		calcrc = "./.calcinit:" + c + "/calc/calcrc:" + defaultSharedir + "/startup"
 	} else {
 		calcrc = defaultCalcrc
 	}
 	if len(calcrc) > MAX_CALCRC {
 		mathError("The $CALCRC variable is longer than %d chars", MAX_CALCRC)
-	}
-	calcbindings = getenv("CALCBINDINGS")
-	if calcbindings == "" {
-		calcbindings = DEFAULTCALCBINDINGS
 	}
 	home = getenv("HOME")
 	if home == "" {
@@ -229,30 +230,18 @@ func initenv() {
 			home = u.HomeDir
 		}
 	}
-	pager = getenv("PAGER")
-	if pager == "" {
-		pager = DEFAULTCALCPAGER
-	}
-	shell = getenv("SHELL")
-	if shell == "" {
-		shell = DEFAULTSHELL
-	}
+	pager = getenvOr("PAGER", DEFAULTCALCPAGER)
+	shell = getenvOr("SHELL", DEFAULTSHELL)
 	calcHistory = getenv("CALCHISTFILE")
 	if calcHistory == "" {
 		if _, err := os.Stat(home + "/.calc_history"); err == nil {
 			calcHistory = home + "/.calc_history"
-		} else if c := xdgBase("XDG_STATE_HOME", X_OK|W_OK); c != "" {
+		} else if c := xdgBase("XDG_STATE_HOME", unix.X_OK|unix.W_OK); c != "" {
 			calcHistory = c + "/calc/history"
 		}
 	}
-	calcHelpdir = getenv("CALCHELP")
-	if calcHelpdir == "" {
-		calcHelpdir = defaultHelpdir
-	}
-	calcCustomhelp = getenv("CALCCUSTOMHELP")
-	if calcCustomhelp == "" {
-		calcCustomhelp = defaultCustomhelp
-	}
+	calcHelpdir = getenvOr("CALCHELP", defaultHelpdir)
+	calcCustomhelp = getenvOr("CALCCUSTOMHELP", defaultCustomhelp)
 }
 
 // libcalcCallMeLast cleans up before exiting.

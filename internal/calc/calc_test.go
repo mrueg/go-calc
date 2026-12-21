@@ -3,6 +3,7 @@ package calc_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,18 +41,8 @@ func TestMain(m *testing.M) {
 // system, and gets a home directory of its own.
 func runCalc(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command(calcBin, args...)
-	cmd.Dir = dir
-	cmd.Env = calcEnv(t.TempDir())
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		if _, ok := err.(*exec.ExitError); !ok {
-			t.Fatal(err)
-		}
-	}
-	return out.String()
+	out, _ := runCalcInput(t, dir, nil, args...)
+	return out
 }
 
 // calcEnv returns the environment for calc: that of the test without calc's
@@ -115,14 +106,14 @@ func TestCases(t *testing.T) {
 	}
 }
 
-// runCalcInput runs calc in dir with input on its standard input and returns
-// its output and exit code.
-func runCalcInput(t *testing.T, dir, input string, args ...string) (string, int) {
+// runCalcInput runs calc like runCalc, with input on its standard input if
+// it is not nil, and returns its output and exit code.
+func runCalcInput(t *testing.T, dir string, input io.Reader, args ...string) (string, int) {
 	t.Helper()
 	cmd := exec.Command(calcBin, args...)
 	cmd.Dir = dir
 	cmd.Env = calcEnv(t.TempDir())
-	cmd.Stdin = strings.NewReader(input)
+	cmd.Stdin = input
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
@@ -151,7 +142,7 @@ func TestCommandLine(t *testing.T) {
 		{[]string{"-q", "--", "", "1+1"}, "\t2\n", 0},
 		{[]string{"-q", "--", "1", "", "+2"}, "\t3\n", 0},
 	} {
-		got, code := runCalcInput(t, t.TempDir(), "", tc.args...)
+		got, code := runCalcInput(t, t.TempDir(), nil, tc.args...)
 		if got != tc.want || code != tc.code {
 			t.Errorf("calc %q: got %q, exit %d; want %q, exit %d", tc.args, got, code, tc.want, tc.code)
 		}
@@ -175,7 +166,7 @@ func TestUnflushedFiles(t *testing.T) {
 // TestUnbufferedInput checks that with -u calc reads no more of its input
 // than it uses, so that a command it runs gets the rest.
 func TestUnbufferedInput(t *testing.T) {
-	got, _ := runCalcInput(t, t.TempDir(), "system(\"head -c 6\")\nhello\n7*6\n", "-u", "-q")
+	got, _ := runCalcInput(t, t.TempDir(), strings.NewReader("system(\"head -c 6\")\nhello\n7*6\n"), "-u", "-q")
 	if want := "hello\n\t0\n\t42\n"; !strings.HasPrefix(got, want) {
 		t.Errorf("got %q, want it to start with %q", got, want)
 	}
@@ -187,5 +178,31 @@ func TestEmbeddedRead(t *testing.T) {
 	got := runCalc(t, t.TempDir(), "-q", "-C", "read -once pfe; read -once pfe; 1+1")
 	if n := strings.Count(got, "pfe_cal_test() defined\n"); n != 1 || !strings.HasSuffix(got, "\t2\n") {
 		t.Errorf("got %q, want pfe.cal read once and then 2", got)
+	}
+}
+
+// TestDescriptors checks that files get the descriptor numbers they get in
+// C, also when calc reads its commands from the command line.
+func TestDescriptors(t *testing.T) {
+	got := runCalc(t, t.TempDir(), "-q", `a=fopen("a","w+"); b=fopen("b","w+"); show files`)
+	for _, want := range []string{`FILE 3 "a" (w+, pos 0) fileno: 3`, `FILE 4 "b" (w+, pos 0) fileno: 4`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("got %q, want it to contain %q", got, want)
+		}
+	}
+}
+
+// TestPfeArguments checks that bad arguments to the pfe custom functions
+// raise calc errors.
+func TestPfeArguments(t *testing.T) {
+	for expr, want := range map[string]string{
+		`custom("read",0,-1)`:                               "read: argument 2 (count) must not be negative\n",
+		`l=list(5000); custom("select",&l,null(),null(),0)`: "select: descriptor 5000 is out of range for select\n",
+		`r=list(); custom("poll",list(list()),&r,0)`:        "poll: argument 1 (list of list(fd[, event1[, ...eventN]])) element 0 must not be empty\n",
+		`custom("wait4", 5)`:                                "wait4: argument 2 (status) is required\n",
+	} {
+		if got := runCalc(t, t.TempDir(), "-q", "-C", expr); !strings.HasPrefix(got, want) {
+			t.Errorf("calc %q: got %q, want it to start with %q", expr, got, want)
+		}
 	}
 }
