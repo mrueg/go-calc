@@ -9,9 +9,14 @@ library (`cal/*.cal`), the help files and the custom functions are included.
 
 ## Install
 
-Building needs Go 1.27 or later.
+Prebuilt binaries for Linux, macOS and FreeBSD (amd64 and arm64) are
+attached to the [releases](https://github.com/mrueg/go-calc/releases).
+Building needs Go 1.27 or later:
 
     go install github.com/mrueg/go-calc/cmd/calc@latest
+
+calc runs on 64-bit Unix systems; Windows and 32-bit systems are not
+supported.
 
 The binary is self-contained: the `cal` library and the help files are
 embedded, and are used when they are not found below `/usr/share/calc`.
@@ -57,7 +62,9 @@ The code is checked with [golangci-lint](https://golangci-lint.run/)
 
     golangci-lint run ./...
 
-CI runs the tests and the linter for every push and pull request.
+CI runs the tests and the linter for every push and pull request, and builds
+the release binaries with [GoReleaser](https://goreleaser.com/). Pushing a
+tag `v*` publishes a release.
 
 ## Differences from C calc
 

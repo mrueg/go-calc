@@ -56,7 +56,7 @@ func (fp *File) stat() (syscall.Stat_t, error) {
 	var st syscall.Stat_t
 	if fp.mem != nil {
 		st.Size = fp.mem.Size()
-		st.Dev = ^uint64(0)
+		st.Dev-- // all ones or -1: a device number no real file has; the type differs by OS
 		st.Ino = fp.memIno
 		return st, nil
 	}
