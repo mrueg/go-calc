@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -18,6 +19,12 @@ import (
 var calcBin string
 
 func TestMain(m *testing.M) {
+	// calc lists the descriptors it inherits, as the C version does.  The
+	// test may itself have inherited some (CI runners leave theirs open),
+	// so they are kept from calc to make its file numbers predictable.
+	for fd := 3; fd < 256; fd++ {
+		syscall.CloseOnExec(fd)
+	}
 	dir, err := os.MkdirTemp("", "calc-test")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
