@@ -262,131 +262,148 @@ func setTruth(vp *Value, b *bool, name string) {
 
 // setLen sets *n from a non-negative 31-bit integer, for config(name).
 func setLen(vp *Value, n *int, name string) {
-	var ln int
-	if getlen(vp, &ln) != 0 {
+	ln, ok := getlen(vp)
+	if !ok {
 		mathError("Illegal value for %s", name)
 	}
 	*n = ln
 }
 
-// getlen: Check whether VALUE at vp is a LEN (32-bit signed integer) and if so,
-// copy that integer to lp.
-//
-// Return: 1 ==> not an integer, 2 ==> int > 2^31, 0 ==> OK, -1 ==> error
-func getlen(vp *Value, lp *int) int {
-	if vp.vType != V_NUM || !qisint(vp.vNum()) {
-		return 1
+// setAlg2 sets the size *n from which on a faster algorithm is used, for
+// config(name).  Zero stands for the default size def.
+func setAlg2(vp *Value, n *int, def int, name string) {
+	ln, ok := getlen(vp)
+	if !ok || ln == 1 {
+		mathError("Bad value for %s", name)
 	}
-	if zge31b(vp.vNum().num) {
-		return 2
+	if ln == 0 {
+		ln = def
 	}
-	*lp = ztoi(vp.vNum().num)
-	if (*lp) < 0 {
-		return -1
-	}
-	return 0
+	*n = ln
 }
 
-// setconfig: Set the specified configuration type to the specified value.
-// An error is generated if the type number or value is illegal.
+// setDebug sets the debug flags *n, for config(name).
+func setDebug(vp *Value, n *int, name string) {
+	if vp.vType != V_NUM {
+		mathError("Non numeric for %s", name)
+	}
+	q := vp.vNum()
+	if qisfrac(q) || !zistiny(q.num) {
+		mathError("Illegal %s parameter value", name)
+	}
+	*n = qtoi(q)
+}
+
+// setCount sets *n from a small non-negative integer.
+func setCount(vp *Value, n *int, name, title string) {
+	if vp.vType != V_NUM {
+		mathError("Non-numeric for %s", name)
+	}
+	q := vp.vNum()
+	if qisfrac(q) || qisneg(q) || !zistiny(q.num) {
+		mathError("%s value is out of range", title)
+	}
+	*n = qtoi(q)
+}
+
+// setNamed sets *n to the code that a table has for a string, for
+// config(name).
+func setNamed(vp *Value, n *int, set []NameType, name string) {
+	if vp.vType != V_STR {
+		mathError("Non-string for %s", name)
+	}
+	str := vp.vStr().text()
+	code := lookupLong(set, str)
+	if code < 0 {
+		mathError("Unknown mode \"%s\" for %s", str, name)
+	}
+	*n = code
+}
+
+// outputMode returns the output mode with the name in vp.
+func outputMode(vp *Value) int {
+	if vp.vType != V_STR {
+		mathError("Non-string for mode")
+	}
+	name := vp.vStr().text()
+	mode := lookupLong(modes, name)
+	if mode < 0 {
+		mathError("Unknown mode \"%s\"", name)
+	}
+	return mode
+}
+
+// getlen returns the value of vp if that is an integer from 0 to 2^31-1.
+func getlen(vp *Value) (int, bool) {
+	if vp.vType != V_NUM {
+		return 0, false
+	}
+	q := vp.vNum()
+	if !qisint(q) || qisneg(q) || zge31b(q.num) {
+		return 0, false
+	}
+	return ztoi(q.num), true
+}
+
+// setconfig sets a configuration parameter.  It is an error if the type or
+// the value is not valid.
 func setconfig(typ int, vp *Value) {
-	var q *Number
-	var newconf *Config
-	var temp int
-	var p string
-	ln := 0
 	switch typ {
 	case CONFIG_ALL:
-		newconf = nil
-		if vp.vType == V_STR {
-			if vp.vStr().text() == "oldstd" {
-				newconf = &oldstd
-			} else if vp.vStr().text() == "newstd" {
-				newconf = &newstd
-			} else {
+		switch vp.vType {
+		case V_CONFIG:
+			conf = configCopy(vp.vConfig())
+		case V_STR:
+			switch vp.vStr().text() {
+			case "oldstd":
+				conf = configCopy(&oldstd)
+			case "newstd":
+				conf = configCopy(&newstd)
+			default:
 				mathError("CONFIG alias not oldstd or newstd")
 			}
-		} else if vp.vType != V_CONFIG {
+		default:
 			mathError("non-CONFIG for all")
-		} else {
-			newconf = vp.vConfig()
 		}
-		conf = configCopy(newconf)
 	case CONFIG_TRACE:
 		if vp.vType != V_NUM {
 			mathError("Non-numeric for trace")
 		}
-		q = vp.vNum()
-		temp = qtoi(q)
+		q := vp.vNum()
+		temp := qtoi(q)
 		if qisfrac(q) || !zistiny(q.num) || uint64(temp) > TRACE_MAX {
 			mathError("Bad trace value")
 		}
 		conf.traceflags = temp
 	case CONFIG_DISPLAY:
-		if getlen(vp, &ln) != 0 {
+		ln, ok := getlen(vp)
+		if !ok {
 			mathError("Bad value for display")
 		}
 		mathSetdigits(ln)
 	case CONFIG_MODE:
-		if vp.vType != V_STR {
-			mathError("Non-string for mode")
-		}
-		temp = lookupLong(modes, vp.vStr().text())
-		if temp < 0 {
-			mathError("Unknown mode \"%s\"", vp.vStr().text())
-		}
-		mathSetmode(temp)
+		mathSetmode(outputMode(vp))
 	case CONFIG_MODE2:
-		if vp.vType != V_STR {
-			mathError("Non-string for mode")
-		}
-		temp = lookupLong(modes, vp.vStr().text())
-		if temp < 0 {
-			mathError("Unknown mode \"%s\"", vp.vStr().text())
-		}
-		mathSetmode2(temp)
+		mathSetmode2(outputMode(vp))
 	case CONFIG_EPSILON:
 		if vp.vType != V_NUM {
 			mathError("Non-numeric for epsilon")
 		}
 		setepsilon(vp.vNum())
 	case CONFIG_MAXPRINT:
-		if getlen(vp, &ln) != 0 {
+		ln, ok := getlen(vp)
+		if !ok {
 			mathError("Bad value for maxprint")
 		}
 		conf.maxprint = ln
 	case CONFIG_MUL2:
-		if getlen(vp, &ln) != 0 || ln < 0 || ln == 1 {
-			mathError("Bad value for mul2")
-		}
-		if ln == 0 {
-			ln = MUL_ALG2
-		}
-		conf.mul2 = ln
+		setAlg2(vp, &conf.mul2, MUL_ALG2, "mul2")
 	case CONFIG_SQ2:
-		if getlen(vp, &ln) != 0 || ln < 0 || ln == 1 {
-			mathError("Bad value for sq2")
-		}
-		if ln == 0 {
-			ln = SQ_ALG2
-		}
-		conf.sq2 = ln
+		setAlg2(vp, &conf.sq2, SQ_ALG2, "sq2")
 	case CONFIG_POW2:
-		if getlen(vp, &ln) != 0 || ln < 0 || ln == 1 {
-			mathError("Bad value for pow2")
-		}
-		if ln == 0 {
-			ln = POW_ALG2
-		}
-		conf.pow2 = ln
+		setAlg2(vp, &conf.pow2, POW_ALG2, "pow2")
 	case CONFIG_REDC2:
-		if getlen(vp, &ln) != 0 || ln < 0 || ln == 1 {
-			mathError("Bad value for redc2")
-		}
-		if ln == 0 {
-			ln = REDC_ALG2
-		}
-		conf.redc2 = ln
+		setAlg2(vp, &conf.redc2, REDC_ALG2, "redc2")
 	case CONFIG_TILDE:
 		setTruth(vp, &conf.tildeOk, "tilde")
 	case CONFIG_TILDE_SPACE:
@@ -422,104 +439,36 @@ func setconfig(typ int, vp *Value) {
 	case CONFIG_FULLZERO:
 		setTruth(vp, &conf.fullzero, "fullzero")
 	case CONFIG_MAXSCAN:
-		if vp.vType != V_NUM {
-			mathError("Non-numeric for maxscancount")
-		}
-		q = vp.vNum()
-		temp = qtoi(q)
-		if qisfrac(q) || qisneg(q) || !zistiny(q.num) {
-			temp = -1
-		}
-		if temp < 0 {
-			mathError("Maxscan value is out of range")
-		}
-		conf.maxscancount = temp
+		setCount(vp, &conf.maxscancount, "maxscancount", "Maxscan")
 	case CONFIG_PROMPT:
 		if vp.vType != V_STR {
 			mathError("Non-string for prompt")
 		}
-		p = vp.vStr().text()
-		conf.prompt1 = p
+		conf.prompt1 = vp.vStr().text()
 	case CONFIG_MORE:
 		if vp.vType != V_STR {
 			mathError("Non-string for more prompt")
 		}
-		p = vp.vStr().text()
-		conf.prompt2 = p
+		conf.prompt2 = vp.vStr().text()
 	case CONFIG_BLKMAXPRINT:
-		if vp.vType != V_NUM {
-			mathError("Non-numeric for blkmaxprint")
-		}
-		q = vp.vNum()
-		temp = qtoi(q)
-		if qisfrac(q) || qisneg(q) || !zistiny(q.num) {
-			temp = -1
-		}
-		if temp < 0 {
-			mathError("Blkmaxprint value is out of range")
-		}
-		conf.blkmaxprint = temp
+		setCount(vp, &conf.blkmaxprint, "blkmaxprint", "Blkmaxprint")
+		conf.blkmaxprint = int(int32(conf.blkmaxprint)) // an int in C
 	case CONFIG_BLKVERBOSE:
 		setTruth(vp, &conf.blkverbose, "blkverbose")
 	case CONFIG_BLKBASE:
-		if vp.vType != V_STR {
-			mathError("Non-string for blkbase")
-		}
-		temp = lookupLong(blkBase, vp.vStr().text())
-		if temp < 0 {
-			mathError("Unknown mode \"%s\" for blkbase", vp.vStr().text())
-		}
-		conf.blkbase = temp
+		setNamed(vp, &conf.blkbase, blkBase, "blkbase")
 	case CONFIG_BLKFMT:
-		if vp.vType != V_STR {
-			mathError("Non-string for blkfmt")
-		}
-		temp = lookupLong(blkFmt, vp.vStr().text())
-		if temp < 0 {
-			mathError("Unknown mode \"%s\" for blkfmt", vp.vStr().text())
-		}
-		conf.blkfmt = temp
+		setNamed(vp, &conf.blkfmt, blkFmt, "blkfmt")
 	case CONFIG_CALC_DEBUG:
-		if vp.vType != V_NUM {
-			mathError("Non numeric for calc_debug")
-		}
-		q = vp.vNum()
-		temp = qtoi(q)
-		if qisfrac(q) || !zistiny(q.num) {
-			mathError("Illegal calc_debug parameter value")
-		}
-		conf.calcDebug = temp
+		setDebug(vp, &conf.calcDebug, "calc_debug")
 	case CONFIG_RESOURCE_DEBUG:
-		if vp.vType != V_NUM {
-			mathError("Non numeric for resource_debug")
-		}
-		q = vp.vNum()
-		temp = qtoi(q)
-		if qisfrac(q) || !zistiny(q.num) {
-			mathError("Illegal resource_debug parameter value")
-		}
-		conf.resourceDebug = temp
+		setDebug(vp, &conf.resourceDebug, "resource_debug")
 	case CONFIG_USER_DEBUG:
-		if vp.vType != V_NUM {
-			mathError("Non numeric for user_debug")
-		}
-		q = vp.vNum()
-		temp = qtoi(q)
-		if qisfrac(q) || !zistiny(q.num) {
-			mathError("Illegal user_debug parameter value")
-		}
-		conf.userDebug = temp
+		setDebug(vp, &conf.userDebug, "user_debug")
 	case CONFIG_VERBOSE_QUIT:
 		setTruth(vp, &conf.verboseQuit, "verbose_quit")
 	case CONFIG_CTRL_D:
-		if vp.vType != V_STR {
-			mathError("Non-string for ctrl_d")
-		}
-		temp = lookupLong(ctrlD, vp.vStr().text())
-		if temp < 0 {
-			mathError("Unknown mode \"%s\" for ctrl_d", vp.vStr().text())
-		}
-		conf.ctrlD = temp
+		setNamed(vp, &conf.ctrlD, ctrlD, "ctrl_d")
 	case CONFIG_PROGRAM:
 		mathError("The program config parameter is read-only")
 	case CONFIG_BASENAME:
@@ -556,28 +505,25 @@ func configCopy(src *Config) *Config {
 	return &dest
 }
 
-// configValue: return a CONFIG element as a value
-//
-// given:
-//
-//	cfg             CONFIG from which an element will be returned
-//	type            the type of CONFIG element to print
-//	ret             where to return the value
-//
-// returns:
-//
-//	ret points to the VALUE returned
+// nameValue returns the first name that a table has for a code as a string
+// value.  If there is none, what describes the invalid code.
+func nameValue(set []NameType, code int, what string) Value {
+	name := lookupName(set, code)
+	if name == "" {
+		mathError("%s: %d", what, code)
+	}
+	return strValue(makenewstring(name))
+}
+
+// configValue sets *vp to a parameter of a configuration.
 func configValue(cfg *Config, typ int, vp *Value) {
-	var p string
-	i := 0
 	if cfg == nil || cfg.epsilon == nil {
 		mathError("bad CONFIG value")
 	}
-	vp.vType = V_NUM
-	vp.vSubtype = V_NOSUBTYPE
+	i := 0
 	switch typ {
 	case CONFIG_ALL:
-		vp.vType = V_CONFIG
+		*vp = Value{vType: V_CONFIG}
 		vp.setConfig(configCopy(conf))
 		return
 	case CONFIG_TRACE:
@@ -585,23 +531,13 @@ func configValue(cfg *Config, typ int, vp *Value) {
 	case CONFIG_DISPLAY:
 		i = cfg.outdigits
 	case CONFIG_MODE:
-		vp.vType = V_STR
-		p = lookupName(modes, cfg.outmode)
-		if p == "" {
-			mathError("invalid output mode: %d", cfg.outmode)
-		}
-		vp.setStr(makenewstring(p))
+		*vp = nameValue(modes, cfg.outmode, "invalid output mode")
 		return
 	case CONFIG_MODE2:
-		vp.vType = V_STR
-		p = lookupName(modes, cfg.outmode2)
-		if p == "" {
-			mathError("invalid secondary output mode: %d", cfg.outmode2)
-		}
-		vp.setStr(makenewstring(p))
+		*vp = nameValue(modes, cfg.outmode2, "invalid secondary output mode")
 		return
 	case CONFIG_EPSILON:
-		vp.setNum(cfg.epsilon)
+		*vp = numValue(cfg.epsilon)
 		return
 	case CONFIG_MAXPRINT:
 		i = cfg.maxprint
@@ -650,32 +586,20 @@ func configValue(cfg *Config, typ int, vp *Value) {
 	case CONFIG_MAXSCAN:
 		i = cfg.maxscancount
 	case CONFIG_PROMPT:
-		vp.vType = V_STR
-		vp.setStr(makenewstring(cfg.prompt1))
+		*vp = strValue(makenewstring(cfg.prompt1))
 		return
 	case CONFIG_MORE:
-		vp.vType = V_STR
-		vp.setStr(makenewstring(cfg.prompt2))
+		*vp = strValue(makenewstring(cfg.prompt2))
 		return
 	case CONFIG_BLKMAXPRINT:
 		i = cfg.blkmaxprint
 	case CONFIG_BLKVERBOSE:
 		i = b2i(cfg.blkverbose)
 	case CONFIG_BLKBASE:
-		vp.vType = V_STR
-		p = lookupName(blkBase, cfg.blkbase)
-		if p == "" {
-			mathError("invalid block base: %d", cfg.blkbase)
-		}
-		vp.setStr(makenewstring(p))
+		*vp = nameValue(blkBase, cfg.blkbase, "invalid block base")
 		return
 	case CONFIG_BLKFMT:
-		vp.vType = V_STR
-		p = lookupName(blkFmt, cfg.blkfmt)
-		if p == "" {
-			mathError("invalid block format: %d", cfg.blkfmt)
-		}
-		vp.setStr(makenewstring(p))
+		*vp = nameValue(blkFmt, cfg.blkfmt, "invalid block format")
 		return
 	case CONFIG_CALC_DEBUG:
 		i = cfg.calcDebug
@@ -686,20 +610,13 @@ func configValue(cfg *Config, typ int, vp *Value) {
 	case CONFIG_VERBOSE_QUIT:
 		i = b2i(cfg.verboseQuit)
 	case CONFIG_CTRL_D:
-		vp.vType = V_STR
-		p = lookupName(ctrlD, cfg.ctrlD)
-		if p == "" {
-			mathError("invalid Control-D: %d", cfg.ctrlD)
-		}
-		vp.setStr(makenewstring(p))
+		*vp = nameValue(ctrlD, cfg.ctrlD, "invalid Control-D")
 		return
 	case CONFIG_PROGRAM:
-		vp.vType = V_STR
-		vp.setStr(makenewstring(cfg.program))
+		*vp = strValue(makenewstring(cfg.program))
 		return
 	case CONFIG_BASENAME:
-		vp.vType = V_STR
-		vp.setStr(makenewstring(cfg.baseName))
+		*vp = strValue(makenewstring(cfg.baseName))
 		return
 	case CONFIG_WINDOWS:
 		i = b2i(cfg.windows)
@@ -710,8 +627,7 @@ func configValue(cfg *Config, typ int, vp *Value) {
 	case CONFIG_ALLOW_CUSTOM:
 		i = b2i(allowCustom)
 	case CONFIG_VERSION:
-		vp.vType = V_STR
-		vp.setStr(makenewstring(cfg.version))
+		*vp = strValue(makenewstring(cfg.version))
 		return
 	case CONFIG_BASEB:
 		i = 32
@@ -724,20 +640,10 @@ func configValue(cfg *Config, typ int, vp *Value) {
 	default:
 		mathError("Getting illegal CONFIG element")
 	}
-	vp.setNum(itoq(i))
-	return
+	*vp = numValue(itoq(i))
 }
 
-// configCmp: compare two CONFIG states
-//
-// given:
-//
-//	cfg1 - 1st CONFIG to compare
-//	cfg2 - 2nd CONFIG to compare
-//
-// return:
-//
-//	true if configurations differ
+// configCmp reports whether two configurations differ.
 func configCmp(cfg1 *Config, cfg2 *Config) bool {
 	if cfg1 == nil || cfg1.epsilon == nil {
 		mathError("CONFIG #1 value is invalid")
@@ -745,5 +651,16 @@ func configCmp(cfg1 *Config, cfg2 *Config) bool {
 	if cfg2 == nil || cfg2.epsilon == nil {
 		mathError("CONFIG #2 value is invalid")
 	}
-	return cfg1.traceflags != cfg2.traceflags || cfg1.outdigits != cfg2.outdigits || cfg1.outmode != cfg2.outmode || cfg1.outmode2 != cfg2.outmode2 || qcmp(cfg1.epsilon, cfg2.epsilon) || cfg1.epsilonprec != cfg2.epsilonprec || cfg1.maxprint != cfg2.maxprint || cfg1.mul2 != cfg2.mul2 || cfg1.sq2 != cfg2.sq2 || cfg1.pow2 != cfg2.pow2 || cfg1.redc2 != cfg2.redc2 || cfg1.tildeOk != cfg2.tildeOk || cfg1.tabOk != cfg2.tabOk || cfg1.quomod != cfg2.quomod || cfg1.quo != cfg2.quo || cfg1.mod != cfg2.mod || cfg1.sqrt != cfg2.sqrt || cfg1.appr != cfg2.appr || cfg1.cfappr != cfg2.cfappr || cfg1.cfsim != cfg2.cfsim || cfg1.outround != cfg2.outround || cfg1.round != cfg2.round || cfg1.triground != cfg2.triground || cfg1.leadzero != cfg2.leadzero || cfg1.fullzero != cfg2.fullzero || cfg1.maxscancount != cfg2.maxscancount || cfg1.prompt1 != cfg2.prompt1 || cfg1.prompt2 != cfg2.prompt2 || cfg1.blkmaxprint != cfg2.blkmaxprint || cfg1.blkverbose != cfg2.blkverbose || cfg1.blkbase != cfg2.blkbase || cfg1.blkfmt != cfg2.blkfmt || cfg1.calcDebug != cfg2.calcDebug || cfg1.resourceDebug != cfg2.resourceDebug || cfg1.userDebug != cfg2.userDebug || cfg1.verboseQuit != cfg2.verboseQuit || cfg1.ctrlD != cfg2.ctrlD || (cfg1.program == "" && cfg2.program != "") || (cfg1.program != "" && cfg2.program == "") || (cfg1.program != "" && cfg2.program != "" && cfg1.program != cfg2.program) || (cfg1.baseName == "" && cfg2.baseName != "") || (cfg1.baseName != "" && cfg2.baseName == "") || (cfg1.baseName != "" && cfg2.baseName != "" && cfg1.baseName != cfg2.baseName) || cfg1.windows != cfg2.windows || cfg1.cygwin != cfg2.cygwin || cfg1.compileCustom != cfg2.compileCustom || (cfg1.allowCustom == nil && cfg2.allowCustom != nil) || (cfg1.allowCustom != nil && cfg2.allowCustom == nil) || (cfg1.allowCustom != nil && cfg2.allowCustom != nil && (*cfg1.allowCustom) != (*cfg2.allowCustom)) || (cfg1.version == "" && cfg2.version != "") || (cfg1.version != "" && cfg2.version == "") || (cfg1.version != "" && cfg2.version != "" && cfg1.version != cfg2.version) || cfg1.baseb != cfg2.baseb
+	if qcmp(cfg1.epsilon, cfg2.epsilon) {
+		return true
+	}
+	// These are equal, or are not compared, as in C.
+	c := *cfg2
+	c.epsilon = cfg1.epsilon
+	c.tildeSpace = cfg1.tildeSpace
+	c.fractionSpace = cfg1.fractionSpace
+	c.complexSpace = cfg1.complexSpace
+	c.redeclWarn = cfg1.redeclWarn
+	c.dupvarWarn = cfg1.dupvarWarn
+	return c != *cfg1
 }

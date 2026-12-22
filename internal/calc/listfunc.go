@@ -1,14 +1,11 @@
 package calc
 
-// insertlistfirst: Insert an element before the first element of a list.
-//
-// given:
-//
-//	lp              list to put element onto
-//	vp              value to be inserted
+// Lists: doubly linked lists of values.  The element found last by its index
+// is cached, so that stepping through a list by index is fast.
+
+// insertlistfirst inserts an element before the first element of a list.
 func insertlistfirst(lp *List, vp *Value) {
-	ep := elemalloc()
-	copyvalue(vp, &ep.eValue)
+	ep := newelem(vp)
 	if lp.lCount == 0 {
 		lp.lLast = ep
 	} else {
@@ -20,15 +17,9 @@ func insertlistfirst(lp *List, vp *Value) {
 	lp.lCount++
 }
 
-// insertlistlast: Insert an element after the last element of a list.
-//
-// given:
-//
-//	lp              list to put element onto
-//	vp              value to be inserted
+// insertlistlast inserts an element after the last element of a list.
 func insertlistlast(lp *List, vp *Value) {
-	ep := elemalloc()
-	copyvalue(vp, &ep.eValue)
+	ep := newelem(vp)
 	if lp.lCount == 0 {
 		lp.lFirst = ep
 	} else {
@@ -39,36 +30,22 @@ func insertlistlast(lp *List, vp *Value) {
 	lp.lCount++
 }
 
-// insertlistmiddle: Insert an element into the middle of list at the given index (zero based).
-// The specified index will select the new element, so existing elements
-// at or beyond the index will be shifted down one position.  It is legal
-// to specify an index which is right at the end of the list, in which
-// case the element is appended to the list.
-//
-// given:
-//
-//	lp              list to put element onto
-//	index           element number to insert in front of
-//	vp              value to be inserted
+// insertlistmiddle inserts an element at a zero based index of a list, so
+// that the elements from there on move up by one.  An index equal to the
+// length of the list appends the element.
 func insertlistmiddle(lp *List, index int, vp *Value) {
-	if index == 0 {
+	switch {
+	case index == 0:
 		insertlistfirst(lp, vp)
 		return
-	}
-	if index == lp.lCount {
+	case index == lp.lCount:
 		insertlistlast(lp, vp)
 		return
-	}
-	var oldep *ListElem
-	oldep = nil
-	if index >= 0 && index < lp.lCount {
-		oldep = listelement(lp, index)
-	}
-	if oldep == nil {
+	case index < 0 || index > lp.lCount:
 		mathError("Index out of bounds for list insertion")
 	}
-	ep := elemalloc()
-	copyvalue(vp, &ep.eValue)
+	oldep := listelement(lp, index)
+	ep := newelem(vp)
 	ep.eNext = oldep
 	ep.ePrev = oldep.ePrev
 	ep.ePrev.eNext = ep
@@ -78,73 +55,47 @@ func insertlistmiddle(lp *List, index int, vp *Value) {
 	lp.lCount++
 }
 
-// removelistfirst: Remove the first element from a list, returning its value.
-// Returns the null value if no more elements exist.
-//
-// given:
-//
-//	lp              list to have element removed
-//	vp              location of the value
+// newelem returns a list element with a copy of a value.
+func newelem(vp *Value) *ListElem {
+	ep := &ListElem{}
+	copyvalue(vp, &ep.eValue)
+	return ep
+}
+
+// removelistfirst removes the first element of a list and stores its value
+// in vp, the null value if the list is empty.
 func removelistfirst(lp *List, vp *Value) {
 	if lp.lCount == 0 {
-		vp.vType = V_NULL
-		vp.vSubtype = V_NOSUBTYPE
+		*vp = Value{}
 		return
 	}
 	*vp = lp.lFirst.eValue
-	lp.lFirst.eValue.vType = V_NULL
-	lp.lFirst.eValue.vSubtype = V_NOSUBTYPE
 	removelistelement(lp, lp.lFirst)
 }
 
-// removelistlast: Remove the last element from a list, returning its value.
-// Returns the null value if no more elements exist.
-//
-// given:
-//
-//	lp              list to have element removed
-//	vp              location of the value
+// removelistlast removes the last element of a list and stores its value in
+// vp, the null value if the list is empty.
 func removelistlast(lp *List, vp *Value) {
 	if lp.lCount == 0 {
-		vp.vType = V_NULL
-		vp.vSubtype = V_NOSUBTYPE
+		*vp = Value{}
 		return
 	}
 	*vp = lp.lLast.eValue
-	lp.lLast.eValue.vType = V_NULL
-	lp.lLast.eValue.vSubtype = V_NOSUBTYPE
 	removelistelement(lp, lp.lLast)
 }
 
-// removelistmiddle: Remove the element with the given index from a list, returning its value.
-//
-// given:
-//
-//	lp              list to have element removed
-//	index           list element to be removed
-//	vp              location of the value
+// removelistmiddle removes the element with the given index from a list and
+// stores its value in vp.
 func removelistmiddle(lp *List, index int, vp *Value) {
-	var ep *ListElem
-	ep = nil
-	if index >= 0 && index < lp.lCount {
-		ep = listelement(lp, index)
-	}
-	if ep == nil {
+	if index < 0 || index >= lp.lCount {
 		mathError("Index out of bounds for list deletion")
 	}
+	ep := listelement(lp, index)
 	*vp = ep.eValue
-	ep.eValue.vType = V_NULL
-	ep.eValue.vSubtype = V_NOSUBTYPE
 	removelistelement(lp, ep)
 }
 
-// removelistelement: Remove an arbitrary element from a list.
-// The value contained in the element is freed.
-//
-// given:
-//
-//	lp              list header
-//	ep              list element to remove
+// removelistelement unlinks an element from a list and clears its value.
 func removelistelement(lp *List, ep *ListElem) {
 	if ep == lp.lCache || (ep != lp.lFirst && ep != lp.lLast) {
 		lp.lCache = nil
@@ -163,105 +114,80 @@ func removelistelement(lp *List, ep *ListElem) {
 		lp.lLast = ep.ePrev
 	}
 	lp.lCount--
-	elemfree(ep)
+	ep.eValue = Value{}
 }
 
-func listsegment(lp *List, n1 int, n2 int) *List {
-	var i int
-	newlp := listalloc()
-	if (n1 >= lp.lCount && n2 >= lp.lCount) || (n1 < 0 && n2 < 0) {
+// listsegment returns a new list of the elements n1 to n2, reversed if
+// n1 > n2.  Indexes beyond the ends select the first or last element, but the
+// result is empty if both are beyond the same end.
+func listsegment(lp *List, n1, n2 int) *List {
+	newlp := &List{}
+	last := lp.lCount - 1
+	if (n1 > last && n2 > last) || (n1 < 0 && n2 < 0) {
 		return newlp
 	}
-	if n1 >= lp.lCount {
-		n1 = lp.lCount - 1
+	insert := insertlistlast
+	if n1 > n2 {
+		insert = insertlistfirst
+		n1, n2 = n2, n1
 	}
-	if n2 >= lp.lCount {
-		n2 = lp.lCount - 1
-	}
-	if n1 < 0 {
-		n1 = 0
-	}
-	if n2 < 0 {
-		n2 = 0
-	}
+	n1, n2 = max(n1, 0), min(n2, last)
 	ep := lp.lFirst
-	if n1 <= n2 {
-		i = (n2 - n1) + 1
-		for postDec(&n1) > 0 && ep != nil {
-			ep = ep.eNext
-		}
-		for postDec(&i) > 0 && ep != nil {
-			insertlistlast(newlp, &ep.eValue)
-			ep = ep.eNext
-		}
-	} else {
-		i = (n1 - n2) + 1
-		for postDec(&n2) > 0 && ep != nil {
-			ep = ep.eNext
-		}
-		for postDec(&i) > 0 && ep != nil {
-			insertlistfirst(newlp, &ep.eValue)
-			ep = ep.eNext
-		}
+	for range n1 {
+		ep = ep.eNext
+	}
+	for range n2 - n1 + 1 {
+		insert(newlp, &ep.eValue)
+		ep = ep.eNext
 	}
 	return newlp
 }
 
-// listsearch: Search a list for the specified value starting at the specified index.
-// Returns 0 and stores the element number (zero based) if the value is
-// found, otherwise returns 1.
-func listsearch(lp *List, vp *Value, i int, j int, index *zvalue) int {
+// listsearch looks for the first element with an index from i to j-1 that
+// accepts vp.  It returns 0 and stores the index if there is one, otherwise 1.
+func listsearch(lp *List, vp *Value, i, j int, index *zvalue) int {
 	if i < 0 || j > lp.lCount {
 		mathError("This should not happen in call to listsearch")
 	}
-	ep := listelement(lp, i)
-	for i < j {
+	for ep := listelement(lp, i); i < j; i++ {
 		if ep == nil {
 			mathError("This should not happen in listsearch")
 		}
 		if acceptvalue(&ep.eValue, vp) {
 			lp.lCache = ep
 			lp.lCacheindex = i
-			*index = utoz(uint64(i))
+			*index = itoz(i)
 			return 0
 		}
 		ep = ep.eNext
-		i++
 	}
 	return 1
 }
 
-// listrsearch: Search a list backwards for the specified value starting at the
-// specified index.  Returns 0 and stores i if the value is found at
-// index i; otherwise returns 1.
-func listrsearch(lp *List, vp *Value, i int, j int, index *zvalue) int {
+// listrsearch looks for the last element with an index from i to j-1 that
+// accepts vp.  It returns 0 and stores the index if there is one, otherwise 1.
+func listrsearch(lp *List, vp *Value, i, j int, index *zvalue) int {
 	if i < 0 || j > lp.lCount {
 		mathError("This should not happen in call to listrsearch")
 	}
-	ep := listelement(lp, preDec(&j))
-	for j >= i {
+	j--
+	for ep := listelement(lp, j); j >= i; j-- {
 		if ep == nil {
 			mathError("This should not happen in listsearch")
 		}
 		if acceptvalue(&ep.eValue, vp) {
 			lp.lCache = ep
 			lp.lCacheindex = j
-			*index = utoz(uint64(j))
+			*index = itoz(j)
 			return 0
 		}
 		ep = ep.ePrev
-		j--
 	}
 	return 1
 }
 
-// listfindex: Index into a list and return the address for the value corresponding
-// to that index.  Returns NULL if the element does not exist.
-//
-// given:
-//
-//	lp              list to index into
-//	index           index of desired element
+// listfindex returns the address of the value at an index of a list, or nil
+// if there is no such element.
 func listfindex(lp *List, index int) *Value {
 	ep := listelement(lp, index)
 	if ep == nil {
@@ -270,203 +196,153 @@ func listfindex(lp *List, index int) *Value {
 	return &ep.eValue
 }
 
-// listelement: Return the element at a specified index number of a list.
-// The list is indexed starting at zero, and negative indices
-// indicate to index from the end of the list.  This routine finds
-// the element by chaining through the list from the closest one
-// of the first, last, and cached elements.  Returns NULL if the
-// element does not exist.
-//
-// given:
-//
-//	lp              list to index into
-//	index           index of desired element
+// listelement returns the element at a zero based index of a list, or nil if
+// there is none.  A negative index counts from the end of the list.  The
+// element is found by walking from the closest one of the first, last and
+// cached elements.
 func listelement(lp *List, index int) *ListElem {
-	var ep *ListElem
-	var dist int
 	if index < 0 {
 		index += lp.lCount
 	}
-	if index < 0 || index >= lp.lCount {
+	switch {
+	case index < 0 || index >= lp.lCount:
 		return nil
-	}
-	if index == 0 {
+	case index == 0:
 		return lp.lFirst
-	}
-	if index == 1 {
+	case index == 1:
 		return lp.lFirst.eNext
-	}
-	if index == (lp.lCount - 1) {
+	case index == lp.lCount-1:
 		return lp.lLast
-	}
-	if index == lp.lCacheindex && lp.lCache != nil {
+	case index == lp.lCacheindex && lp.lCache != nil:
 		return lp.lCache
 	}
-	forward := (index * 2) <= lp.lCount
-	if forward {
-		dist = index
-		ep = lp.lFirst
-	} else {
-		dist = (lp.lCount - 1) - index
-		ep = lp.lLast
+	// dist is the number of steps from ep, negative if they go backwards.
+	ep, dist := lp.lFirst, index
+	if index*2 > lp.lCount {
+		ep, dist = lp.lLast, index-(lp.lCount-1)
 	}
-	if lp.lCache != nil {
-		temp := index - lp.lCacheindex
-		if temp >= 0 && temp < dist {
-			dist = temp
-			ep = lp.lCache
-			forward = true
-		}
-		if temp < 0 && -temp < dist {
-			dist = -temp
-			ep = lp.lCache
-			forward = false
-		}
+	if d := index - lp.lCacheindex; lp.lCache != nil && max(d, -d) < max(dist, -dist) {
+		ep, dist = lp.lCache, d
 	}
-	if forward {
-		for postDec(&dist) > 0 {
-			ep = ep.eNext
-		}
-	} else {
-		for postDec(&dist) > 0 {
-			ep = ep.ePrev
-		}
+	for ; dist > 0; dist-- {
+		ep = ep.eNext
+	}
+	for ; dist < 0; dist++ {
+		ep = ep.ePrev
 	}
 	lp.lCache = ep
 	lp.lCacheindex = index
 	return ep
 }
 
-// listcmp: Compare two lists to see if they are identical.
-// Returns true if they are different.
-func listcmp(lp1 *List, lp2 *List) bool {
+// listcmp reports whether two lists differ.
+func listcmp(lp1, lp2 *List) bool {
 	if lp1 == lp2 {
 		return false
 	}
 	if lp1.lCount != lp2.lCount {
 		return true
 	}
-	e1 := lp1.lFirst
-	e2 := lp2.lFirst
-	count := lp1.lCount
-	for postDec(&count) > 0 {
+	e1, e2 := lp1.lFirst, lp2.lFirst
+	for e1 != nil && e2 != nil {
 		if comparevalue(&e1.eValue, &e2.eValue) {
 			return true
 		}
-		e1 = e1.eNext
-		e2 = e2.eNext
+		e1, e2 = e1.eNext, e2.eNext
 	}
 	return false
 }
 
-// listcopy: Copy a list
 func listcopy(oldlp *List) *List {
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	for oldep != nil {
-		insertlistlast(lp, &oldep.eValue)
-		oldep = oldep.eNext
-	}
-	return lp
+	return listmap(oldlp, copyvalue)
 }
 
-// listround: Round elements of a list to a specified number of decimal digits
 // listmap returns a new list whose elements are f applied to those of
 // oldlp; f writes its result to res.
 func listmap(oldlp *List, f func(v, res *Value)) *List {
-	lp := listalloc()
-	lp.lCount = oldlp.lCount
-	var prev *ListElem
+	lp := &List{}
 	for oldep := oldlp.lFirst; oldep != nil; oldep = oldep.eNext {
-		ep := elemalloc()
+		ep := &ListElem{ePrev: lp.lLast}
 		f(&oldep.eValue, &ep.eValue)
-		if prev == nil {
+		if lp.lLast == nil {
 			lp.lFirst = ep
 		} else {
-			prev.eNext = ep
-			ep.ePrev = prev
+			lp.lLast.eNext = ep
 		}
-		prev = ep
+		lp.lLast = ep
+		lp.lCount++
 	}
-	lp.lLast = prev
 	return lp
 }
 
-func listround(oldlp *List, v2 *Value, v3 *Value) *List {
+func listround(oldlp *List, v2, v3 *Value) *List {
 	return listmap(oldlp, func(v, res *Value) { roundvalue(v, v2, v3, res) })
 }
 
-func listbround(oldlp *List, v2 *Value, v3 *Value) *List {
+func listbround(oldlp *List, v2, v3 *Value) *List {
 	return listmap(oldlp, func(v, res *Value) { broundvalue(v, v2, v3, res) })
 }
 
-func listappr(oldlp *List, v2 *Value, v3 *Value) *List {
+func listappr(oldlp *List, v2, v3 *Value) *List {
 	return listmap(oldlp, func(v, res *Value) { apprvalue(v, v2, v3, res) })
 }
 
-func listquo(oldlp *List, v2 *Value, v3 *Value) *List {
+func listquo(oldlp *List, v2, v3 *Value) *List {
 	return listmap(oldlp, func(v, res *Value) { quovalue(v, v2, v3, res) })
 }
 
-func listmod(oldlp *List, v2 *Value, v3 *Value) *List {
+func listmod(oldlp *List, v2, v3 *Value) *List {
 	return listmap(oldlp, func(v, res *Value) { modvalue(v, v2, v3, res) })
 }
 
+// listreverse reverses a list in place.
 func listreverse(lp *List) {
-	s := lp.lCount / 2
-	e1 := lp.lFirst
-	e2 := lp.lLast
 	lp.lCache = nil
-	for postDec(&s) > 0 {
-		tmp := e1.eValue
-		e1.eValue = e2.eValue
-		e2.eValue = tmp
-		e1 = e1.eNext
-		e2 = e2.ePrev
+	e1, e2 := lp.lFirst, lp.lLast
+	for range lp.lCount / 2 {
+		e1.eValue, e2.eValue = e2.eValue, e1.eValue
+		e1, e2 = e1.eNext, e2.ePrev
 	}
 }
 
+// listsort sorts a list in place with the same merge sort as C calc.  The
+// comparisons may call the user function precedes, which can see their
+// order.  S and ln hold the first element and the length of each sorted run.
 func listsort(lp *List) {
-	var a *ListElem
-	var a1 *ListElem
-	var b *ListElem
-	S := make([]*ListElem, 65)
-	ln := make([]int, 65)
-	var i int
-	var j int
-	var k int
+	const LONG_BITS = 64
 	if lp.lCount < 2 {
 		return
 	}
 	lp.lCache = nil
-	start := elemalloc()
+	var S [LONG_BITS + 1]*ListElem
+	var ln [LONG_BITS + 1]int
 	next := lp.lFirst
+	start := &ListElem{eNext: next}
 	last := start
-	start.eNext = next
-	for k = 0; next != nil && k < 64; k++ {
+	k := 0
+	for ; next != nil && k < LONG_BITS; k++ {
 		next.ePrev = last
 		last = next
 		S[k] = next
 		next = next.eNext
 		ln[k] = 1
 		for k > 0 && (next == nil || ln[k] >= ln[k-1]) {
-			j = ln[k]
-			b = S[postDec(&k)]
-			i = ln[k]
-			a = S[k]
-			a1 = b.ePrev
+			// Merge the last run, of j elements from b on, into the one
+			// before it, of i elements from a on.
+			j, b := ln[k], S[k]
+			k--
+			i, a := ln[k], S[k]
+			a1 := b.ePrev
 			ln[k] = i + j
 			if precvalue(&b.eValue, &a.eValue) {
 				S[k] = b
 				a.ePrev.eNext = b
 				b.ePrev = a.ePrev
-				j--
-				for j > 0 {
+				for j--; j > 0; j-- {
 					b = b.eNext
 					if !precvalue(&b.eValue, &a.eValue) {
 						break
 					}
-					j--
 				}
 				if j == 0 {
 					b.eNext = a
@@ -478,122 +354,78 @@ func listsort(lp *List) {
 				a.ePrev = b.ePrev
 			}
 			for {
-				i--
-				for i > 0 {
+				for i--; i > 0; i-- {
 					a = a.eNext
 					if precvalue(&b.eValue, &a.eValue) {
 						break
 					}
-					i--
 				}
 				if i == 0 {
+					a.eNext = b
+					b.ePrev = a
 					break
 				}
 				a.ePrev.eNext = b
 				b.ePrev = a.ePrev
-				j--
-				for j > 0 {
+				for j--; j > 0; j-- {
 					b = b.eNext
 					if !precvalue(&b.eValue, &a.eValue) {
 						break
 					}
-					j--
 				}
-				if j != 0 {
-					b.ePrev.eNext = a
-					a.ePrev = b.ePrev
-				}
-				if !(j != 0) {
+				if j == 0 {
+					b.eNext = a
+					a.ePrev = b
+					last = a1
 					break
 				}
-			}
-			if i == 0 {
-				a.eNext = b
-				b.ePrev = a
-			} else if j == 0 {
-				b.eNext = a
-				a.ePrev = b
-				last = a1
+				b.ePrev.eNext = a
+				a.ePrev = b.ePrev
 			}
 		}
 	}
-	if k >= 64 {
+	if k >= LONG_BITS {
 		mathError("impossible k overflow in listsort!")
 	}
 	lp.lFirst = start.eNext
 	lp.lFirst.ePrev = nil
 	lp.lLast = last
 	lp.lLast.eNext = nil
-	elemfree(start)
 }
 
+// listrandperm permutes the elements of a list randomly.
 func listrandperm(lp *List) {
-	var ep *ListElem
-	s := lp.lCount
-	for ep = lp.lLast; s > 1; ep = ep.ePrev {
-		i := irand(postDec(&s))
-		if i < s {
+	ep := lp.lLast
+	for s := lp.lCount; s > 1; s-- {
+		if i := irand(s); i < s-1 {
 			eq := listelement(lp, i)
-			val := eq.eValue
-			eq.eValue = ep.eValue
-			ep.eValue = val
+			eq.eValue, ep.eValue = ep.eValue, eq.eValue
 		}
+		ep = ep.ePrev
 	}
 }
 
-// elemalloc: Allocate an element for a list.
-func elemalloc() *ListElem {
-	ep := &ListElem{}
-	ep.eNext = nil
-	ep.ePrev = nil
-	ep.eValue.vType = V_NULL
-	ep.eValue.vSubtype = V_NOSUBTYPE
-	return ep
-}
+// listalloc returns a new empty list.
+func listalloc() *List { return &List{} }
 
-// elemfree: Free a list element, along with any contained value.
-func elemfree(ep *ListElem) {
-	if ep.eValue.vType != V_NULL {
-		freevalue(&ep.eValue)
-	}
-}
-
-// listalloc: Allocate a new list header.
-func listalloc() *List {
-	lp := &List{}
-	lp.lFirst = nil
-	lp.lLast = nil
-	lp.lCache = nil
-	lp.lCacheindex = 0
-	lp.lCount = 0
-	return lp
-}
-
-// listprint: Print out a list along with the specified number of its elements.
-// The elements are printed out in shortened form.
+// listprint prints a list with up to maxPrint of its elements.
 func listprint(lp *List, maxPrint int) {
-	if maxPrint > lp.lCount {
-		maxPrint = lp.lCount
-	}
 	count := 0
-	ep := lp.lFirst
-	index := lp.lCount
-	for postDec(&index) > 0 {
+	for ep := lp.lFirst; ep != nil; ep = ep.eNext {
 		if ep.eValue.vType != V_NUM || !qiszero(ep.eValue.vNum()) {
 			count++
 		}
-		ep = ep.eNext
 	}
-	if maxPrint > 0 {
+	if maxPrint > 0 && lp.lCount > 0 {
 		mathStr("\n")
 	}
-	mathFmt("list (%d element%s, %d nonzero)", lp.lCount, tern(lp.lCount == 1, "", "s"), count)
-	if maxPrint <= 0 {
+	mathFmt("list (%d element%s, %d nonzero)", lp.lCount, pluralSuffix(lp.lCount), count)
+	if maxPrint <= 0 || lp.lCount == 0 {
 		return
 	}
 	mathStr(":\n")
-	ep = lp.lFirst
-	for index = 0; index < maxPrint; index++ {
+	ep := lp.lFirst
+	for index := range min(maxPrint, lp.lCount) {
 		mathFmt("\t[[%d]] = ", index)
 		printvalue(&ep.eValue, PRINT_SHORT|PRINT_UNAMBIG)
 		mathStr("\n")
@@ -602,4 +434,12 @@ func listprint(lp *List, maxPrint int) {
 	if maxPrint < lp.lCount {
 		mathStr("  ...\n")
 	}
+}
+
+// pluralSuffix returns the ending of a noun that follows a count.
+func pluralSuffix(count int) string {
+	if count == 1 {
+		return ""
+	}
+	return "s"
 }

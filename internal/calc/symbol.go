@@ -1,5 +1,10 @@
 package calc
 
+import (
+	"iter"
+	"slices"
+)
+
 const HASHSIZE = 37 // number of buckets of the symbol table
 
 var (
@@ -58,28 +63,39 @@ func findglobal(name string) *Global {
 	return best
 }
 
-// showglobals: Show the value of all real-number valued global variables, displaying
-// only the head and tail of very large numerators and denominators.
-// Static variables are not included.
-func showglobals() {
-	var sp *Global
-	count := 0
-	for h := len(globalhash) - 1; h >= 0; h-- {
-		for sp = globalhash[h]; sp != nil; sp = sp.gNext {
-			if sp.gValue.vType != V_NUM {
-				continue
+// allGlobals yields the variables of the symbol table in the order in which
+// calc lists them.
+func allGlobals() iter.Seq[*Global] {
+	return func(yield func(*Global) bool) {
+		for _, sp := range slices.Backward(globalhash[:]) {
+			for ; sp != nil; sp = sp.gNext {
+				if !yield(sp) {
+					return
+				}
 			}
-			if postInc(&count) == 0 {
-				printf("\nName    Digits           Value\n")
-				printf("----    ------           -----\n")
-			}
-			printf("%-8s", sp.gName)
-			if sp.gFilescope != SCOPE_GLOBAL {
-				printf(" (s)")
-			}
-			fitprint(sp.gValue.vNum(), 50)
-			printf("\n")
 		}
+	}
+}
+
+// showglobals lists the variables in scope that are real numbers.  Of long
+// numerators and denominators it shows only the first and last digits.
+func showglobals() {
+	count := 0
+	for sp := range allGlobals() {
+		if sp.gValue.vType != V_NUM {
+			continue
+		}
+		if count == 0 {
+			printf("\nName    Digits           Value\n")
+			printf("----    ------           -----\n")
+		}
+		count++
+		printf("%-8s", sp.gName)
+		if sp.gFilescope != SCOPE_GLOBAL {
+			printf(" (s)")
+		}
+		fitprint(sp.gValue.vNum(), 50)
+		printf("\n")
 	}
 	if count == 0 {
 		printf("No real-valued global variables\n")
@@ -87,19 +103,18 @@ func showglobals() {
 	putchar('\n')
 }
 
+// showallglobals lists the type of every variable in scope.
 func showallglobals() {
-	var sp *Global
 	count := 0
-	for h := len(globalhash) - 1; h >= 0; h-- {
-		for sp = globalhash[h]; sp != nil; sp = sp.gNext {
-			if postInc(&count) == 0 {
-				printf("\nName    Level    Type\n")
-				printf("----    -----    -----\n")
-			}
-			printf("%-8s%4d     ", sp.gName, sp.gFilescope)
-			printtype(&sp.gValue)
-			printf("\n")
+	for sp := range allGlobals() {
+		if count == 0 {
+			printf("\nName    Level    Type\n")
+			printf("----    -----    -----\n")
 		}
+		count++
+		printf("%-8s%4d     ", sp.gName, sp.gFilescope)
+		printtype(&sp.gValue)
+		printf("\n")
 	}
 	if count > 0 {
 		printf("\nNumber: %d\n", count)
@@ -108,30 +123,32 @@ func showallglobals() {
 	}
 }
 
+// printtype prints the type of a value, and the value itself if it is a
+// number or a string.
 func printtype(vp *Value) {
-	var s string
 	typ := vp.vType
 	if typ < 0 {
-		errsym := errnum2Errsym(-typ)
-		if errsym == "" {
-			printf("Error %d", -typ)
-		} else {
+		if errsym := errnum2Errsym(-typ); errsym != "" {
 			printf("Error %s", errsym)
+		} else {
+			printf("Error %d", -typ)
 		}
 		return
 	}
+	var s string
 	switch typ {
 	case V_NUM:
 		printf("real = ")
 		fitprint(vp.vNum(), 32)
 		return
 	case V_COM:
+		c := vp.vCom()
 		printf("complex = ")
-		fitprint(vp.vCom().real, 8)
-		if !zisneg(vp.vCom().imag.num) {
+		fitprint(c.real, 8)
+		if !zisneg(c.imag.num) {
 			printf("+")
 		}
-		fitprint(vp.vCom().imag, 8)
+		fitprint(c.imag, 8)
 		printf("i")
 		return
 	case V_STR:
@@ -178,44 +195,33 @@ func printtype(vp *Value) {
 	printf("%s", s)
 }
 
-// writeglobals: Write all normal global variables to an output file.
-// Note: Currently only simple types are saved.
-// Returns nonzero on error.
-func writeglobals(name string) int {
-	var sp *Global
-	var savemode int
-	fp, err := fopen(name, "w")
-	if err != nil {
-		return 1
+// writeglobals writes the variables in scope that are numbers or strings to
+// a file, as assignments that calc can read back.  It reports whether that
+// succeeded.
+func writeglobals(name string) bool {
+	fp := fOpen(name, "w")
+	if fp == nil {
+		return false
 	}
 	mathSetfp(fp)
-	for h := len(globalhash) - 1; h >= 0; h-- {
-		for sp = globalhash[h]; sp != nil; sp = sp.gNext {
-			switch sp.gValue.vType {
-			case V_NUM, V_COM, V_STR:
-			default:
-				continue
-			}
+	for sp := range allGlobals() {
+		switch sp.gValue.vType {
+		case V_NUM, V_COM, V_STR:
 			mathFmt("%s = ", sp.gName)
-			savemode = mathSetmode(MODE_HEX)
+			savemode := mathSetmode(MODE_HEX)
 			printvalue(&sp.gValue, PRINT_UNAMBIG)
 			mathSetmode(savemode)
 			mathStr(";\n")
 		}
 	}
 	mathSetfp(stdout)
-	if fp.close() != nil {
-		return 1
-	}
-	return 0
+	return fp.close() == nil
 }
 
 // freeglobals releases the values of all variables in scope.
 func freeglobals() {
-	for _, sp := range globalhash {
-		for ; sp != nil; sp = sp.gNext {
-			sp.gValue = Value{}
-		}
+	for sp := range allGlobals() {
+		sp.gValue = Value{}
 	}
 }
 
@@ -226,27 +232,24 @@ func freestatics() {
 	}
 }
 
-// resetscopes: Reset the file and function scope levels back to the original values.
-// This is called on errors to forget any static variables which were being
-// defined.
+// resetscopes sets the scope levels back to the original values, and so ends
+// the scope of static variables whose definition was interrupted by an error.
 func resetscopes() {
 	filescope = SCOPE_STATIC
 	funcscope = 0
 	unscope()
 }
 
-// enterfilescope: Enter a new file scope level so that newly defined static variables
-// will have the appropriate scope, and so that previously defined static
-// variables will temporarily be unaccessible.  This should only be called
-// when the function scope level is zero.
+// enterfilescope starts a new file scope level.  Static variables defined
+// from now on belong to it, and those defined before are not accessible
+// until it ends.  The function scope level must be zero.
 func enterfilescope() {
 	filescope++
 	funcscope = 0
 }
 
-// exitfilescope: Exit from a file scope level.  This deletes from the global symbol table
-// all of the static variables that were defined within this file scope level.
-// The function scope level is also reset to zero.
+// exitfilescope ends the current file scope level and the scope of the static
+// variables defined in it.  It also sets the function scope level to zero.
 func exitfilescope() {
 	if filescope > SCOPE_STATIC {
 		filescope--
@@ -255,17 +258,12 @@ func exitfilescope() {
 	unscope()
 }
 
-// enterfuncscope: Enter a new function scope level within the current file scope level.
-// This allows newly defined static variables to override previously defined
-// static variables in the same file scope level.
-func enterfuncscope() {
-	funcscope++
-}
+// enterfuncscope starts a new function scope level, in which static variables
+// can hide those of the same name defined in the file before.
+func enterfuncscope() { funcscope++ }
 
-// exitfuncscope: Exit from a function scope level.  This deletes static symbols which were
-// defined within the current function scope level, and makes previously
-// defined symbols with the same name within the same file scope level
-// accessible again.
+// exitfuncscope ends the current function scope level and the scope of the
+// static variables defined in it.  Those they hid are accessible again.
 func exitfuncscope() {
 	if funcscope > 0 {
 		funcscope--
@@ -273,52 +271,39 @@ func exitfuncscope() {
 	unscope()
 }
 
-// endscope: To end the scope of any static variable with identifier id when
-// id is being declared as global, or when id is declared as static and the
-// variable is at the same file and function level.
+// endscope ends the scope of the static variables of a name because the name
+// is being declared again: of all of them if that makes it global, otherwise
+// only of the one at the current file and function scope level.
 func endscope(name string, isglobal bool) {
-	var sp *Global
-	var prevsp *Global
-	prevsp = nil
-	hp := &globalhash[hashsym(name)]
-	for sp = *hp; sp != nil; sp = sp.gNext {
-		if sp.gName == name && sp.gFilescope > SCOPE_GLOBAL {
-			if isglobal || (sp.gFilescope == filescope && sp.gFuncscope == funcscope) {
-				addstatic(sp)
-				if prevsp != nil {
-					prevsp.gNext = sp.gNext
-				} else {
-					*hp = sp.gNext
-				}
-				continue
-			}
+	link := &globalhash[hashsym(name)]
+	for sp := *link; sp != nil; sp = sp.gNext {
+		if sp.gName == name && sp.gFilescope > SCOPE_GLOBAL &&
+			(isglobal || sp.gFilescope == filescope && sp.gFuncscope == funcscope) {
+			addstatic(sp)
+			*link = sp.gNext
+			continue
 		}
-		prevsp = sp
+		link = &sp.gNext
 	}
 }
 
 // addstatic remembers a static variable that went out of scope.
 func addstatic(sp *Global) { statictable = append(statictable, sp) }
 
-// showstatics: To display all static variables whose scope has been ended
+// showstatics lists the static variables whose scope has ended.
 func showstatics() {
-	count := len(statictable)
-	for i, sp := range statictable {
-		if i == 0 {
-			printf("\nName    Scopes    Type\n")
-			printf("----    ------    -----\n")
-		}
-		printf("%-8s", sp.gName)
-		printf("%3d", sp.gFilescope)
-		printf("%3d    ", sp.gFuncscope)
+	if len(statictable) == 0 {
+		printf("No un-scoped static variables\n")
+		return
+	}
+	printf("\nName    Scopes    Type\n")
+	printf("----    ------    -----\n")
+	for _, sp := range statictable {
+		printf("%-8s%3d%3d    ", sp.gName, sp.gFilescope, sp.gFuncscope)
 		printtype(&sp.gValue)
 		printf("\n")
 	}
-	if count > 0 {
-		printf("\nNumber: %d\n", count)
-	} else {
-		printf("No un-scoped static variables\n")
-	}
+	printf("\nNumber: %d\n", len(statictable))
 }
 
 // unscope removes the static variables that are not in scope any more from
@@ -338,7 +323,7 @@ func unscope() {
 	}
 }
 
-// initlocals: Initialize the local and parameter symbol table information.
+// initlocals empties the tables of local variables and parameters.
 func initlocals() {
 	initstr(&localnames)
 	initstr(&paramnames)
@@ -346,78 +331,41 @@ func initlocals() {
 	curfunc.fParamcount = 0
 }
 
-// addlocal: Add a possibly new local variable definition.
-// Returns the index of the variable into the local symbol table.
-// Minus one indicates the symbol could not be added.
-//
-// given:
-//
-//	name            name of local variable
+// addlocal returns the index of a local variable, defining it if needed.
 func addlocal(name string) int {
-	index := findstr(&localnames, name)
-	if index >= 0 {
+	if index := findlocal(name); index >= 0 {
 		return index
 	}
-	index = len(localnames.list)
 	addstr(&localnames, name)
 	curfunc.fLocalcount++
-	return index
+	return len(localnames.list) - 1
 }
 
-// findlocal: Find a local variable name and return its index.
-// Returns minus one if the variable name is not defined.
-//
-// given:
-//
-//	name            name of local variable
-func findlocal(name string) int {
-	return findstr(&localnames, name)
-}
+// findlocal returns the index of a local variable, or a negative number if
+// there is none of that name.
+func findlocal(name string) int { return findstr(&localnames, name) }
 
-// localname: Return the name of a local variable.
-func localname(n int) string {
-	return namestr(&localnames, n)
-}
+// localname returns the name of a local variable.
+func localname(n int) string { return namestr(&localnames, n) }
 
-// addparam: Add a possibly new parameter variable definition.
-// Returns the index of the variable into the parameter symbol table.
-// Minus one indicates the symbol could not be added.
-//
-// given:
-//
-//	name            name of parameter variable
+// addparam returns the index of a parameter, defining it if needed.
 func addparam(name string) int {
-	index := findstr(&paramnames, name)
-	if index >= 0 {
+	if index := findparam(name); index >= 0 {
 		return index
 	}
-	index = len(paramnames.list)
 	addstr(&paramnames, name)
 	curfunc.fParamcount++
-	return index
+	return len(paramnames.list) - 1
 }
 
-// findparam: Find a parameter variable name and return its index.
-// Returns minus one if the variable name is not defined.
-//
-// given:
-//
-//	name            name of parameter variable
-func findparam(name string) int {
-	return findstr(&paramnames, name)
-}
+// findparam returns the index of a parameter, or a negative number if there
+// is none of that name.
+func findparam(name string) int { return findstr(&paramnames, name) }
 
-// paramname: Return the name of a parameter variable.
-func paramname(n int) string {
-	return namestr(&paramnames, n)
-}
+// paramname returns the name of a parameter.
+func paramname(n int) string { return namestr(&paramnames, n) }
 
-// symboltype: Return the type of a variable name.
-// This is either local, parameter, global, static, or undefined.
-//
-// given:
-//
-//	name            variable name to find
+// symboltype returns the SYM_ type of a variable name.
 func symboltype(name string) int {
 	if findparam(name) >= 0 {
 		return SYM_PARAM
@@ -426,11 +374,12 @@ func symboltype(name string) int {
 		return SYM_LOCAL
 	}
 	sp := findglobal(name)
-	if sp != nil {
-		if sp.gFilescope == SCOPE_GLOBAL {
-			return SYM_GLOBAL
-		}
+	switch {
+	case sp == nil:
+		return SYM_UNDEFINED
+	case sp.gFilescope == SCOPE_GLOBAL:
+		return SYM_GLOBAL
+	default:
 		return SYM_STATIC
 	}
-	return SYM_UNDEFINED
 }

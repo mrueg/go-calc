@@ -1,6 +1,9 @@
 package calc
 
-import "math/big"
+import (
+	"math/big"
+	"slices"
+)
 
 var (
 	qzero      = &Number{zero, one}
@@ -55,9 +58,6 @@ func qiseven(q *Number) bool       { return qisint(q) && ziseven(q.num) }
 func qisodd(q *Number) bool        { return qisint(q) && zisodd(q.num) }
 func qistiny(q *Number) bool       { return zistiny(q.num) }
 func qisreciprocal(q *Number) bool { return zisunit(q.num) && !ziszero(q.den) }
-
-// qaddi adds a small integer to a number.
-func qaddi(q *Number, n int) *Number { return qqadd(q, itoq(n)) }
 
 // qreli compares a number to a small integer.
 func qreli(q *Number, n int) int { return qrel(q, itoq(n)) }
@@ -192,41 +192,6 @@ func qparse(s string, flags int) int {
 	return finish()
 }
 
-// qprintff prints a number in floating point representation.
-func qprintff(q *Number, width, precision int) {
-	z := q.num
-	if precision > 0 {
-		z = zmul(z, ztenpow(precision))
-	}
-	if qisfrac(q) {
-		zquo(z, q.den, &z, conf.outround)
-	}
-	if qisneg(q) && ziszero(z) {
-		mathChr('-')
-	}
-	zprintval(z, precision, width)
-}
-
-func qprintfbase(q *Number, width int, zprint func(zvalue, int)) {
-	zprint(q.num, width)
-	if qisfrac(q) {
-		printSlash()
-		zprint(q.den, 0)
-	}
-}
-
-func printSlash() {
-	if conf.fractionSpace {
-		mathStr(" / ")
-	} else {
-		mathChr('/')
-	}
-}
-
-func qprintfx(q *Number, width int) { qprintfbase(q, width, zprintx) }
-func qprintfo(q *Number, width int) { qprintfbase(q, width, zprinto) }
-func qprintfb(q *Number, width int) { qprintfbase(q, width, zprintb) }
-
 // Tables of the Bernoulli numbers B(2), B(4), ... and Euler numbers E(2),
 // E(4), ... computed so far.
 var bernTable, eulerTable []*Number
@@ -252,7 +217,7 @@ func qbern(z zvalue) *Number {
 		c := qinv(itoq(nn))
 		s := qsub(qonehalf, c)
 		for i := 0; i < k; i++ {
-			for j := 0; j < 2; j++ {
+			for range 2 {
 				c = qdivi(qmuli(c, nn), dd)
 				nn--
 				dd++
@@ -282,7 +247,7 @@ func qeuler(z zvalue) *Number {
 		nn, dd := 2*k+2, 1
 		c, s := qone, qnegone
 		for i := 0; i < k; i++ {
-			for j := 0; j < 2; j++ {
+			for range 2 {
 				c = qdivi(qmuli(c, nn), dd)
 				nn--
 				dd++
@@ -306,8 +271,6 @@ var (
 	cone    = &Complex{qone, qzero}
 	conei   = &Complex{qzero, qone}
 	cnegone = &Complex{qnegone, qzero}
-	cten    = &Complex{qten, qzero}
-	ctwo    = &Complex{qtwo, qzero}
 )
 
 func comalloc() *Complex { return &Complex{qzero, qzero} }
@@ -320,16 +283,8 @@ func cisrunit(c *Complex) bool { return cisreal(c) && qisunit(c.real) }
 func cisiunit(c *Complex) bool { return qiszero(c.real) && qisunit(c.imag) }
 func cisint(c *Complex) bool   { return qisint(c.real) && qisint(c.imag) }
 
-// Caches of recently used constants and the epsilon they were computed for.
-var (
-	qlge                      = &Number{itoz(36744), itoz(25469)} // approximation of log2(e)
-	ln10, ln10Epsilon         *Number
-	ln2, ln2Epsilon           *Number
-	cln10, cln2               *Complex
-	cln10Epsilon, cln2Epsilon *Number
-)
-
-func qcopy(q *Number) *Number { return q }
+// qlge is an approximation of log2(e).
+var qlge = &Number{itoz(36744), itoz(25469)}
 
 // Flags for qparse.
 const (
@@ -366,13 +321,8 @@ var (
 var freedNumbers = map[*Number]struct{}{}
 
 func markFreed(q *Number) {
-	if q == nil {
+	if q == nil || slices.Contains(consttable, q) {
 		return
-	}
-	for _, c := range consttable {
-		if c == q {
-			return
-		}
 	}
 	switch q {
 	case qzero, qone, qtwo, qten, qnegone, qonehalf, qneghalf:

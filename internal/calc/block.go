@@ -1,5 +1,7 @@
 package calc
 
+import "bytes"
+
 // Blocks of octets and named blocks.
 
 const NBLOCKCHUNK = 16
@@ -47,9 +49,7 @@ func blkalloc(ln, chunk int) *Block {
 
 func blkCopy(blk *Block) *Block {
 	n := *blk
-	if blk.data != nil {
-		n.data = append([]byte(nil), blk.data...)
-	}
+	n.data = bytes.Clone(blk.data)
 	return &n
 }
 
@@ -61,13 +61,12 @@ func blkCmp(a, b *Block) int {
 	if a == nil || b == nil || a.datalen != b.datalen {
 		return 1
 	}
-	return b2i(string(a.data[:a.datalen]) != string(b.data[:b.datalen]))
+	return b2i(!bytes.Equal(a.data[:a.datalen], b.data[:b.datalen]))
 }
 
 func blkPrint(blk *Block) {
 	printf("chunksize = %d, maxsize = %d, datalen = %d\n\t", blk.blkchunk, blk.maxsize, blk.datalen)
-	n := min(blk.datalen, 30)
-	for _, c := range blk.data[:n] {
+	for _, c := range blk.data[:min(blk.datalen, 30)] {
 		printf("%02x", c)
 	}
 	if blk.datalen > 30 {
@@ -78,11 +77,9 @@ func blkPrint(blk *Block) {
 func nblockPrint(nblk *Nblock) {
 	blk := nblk.blk
 	printf("block %d: %s\n\t", nblk.id, nblk.name)
+	blkPrint(blk)
 	if blk.data == nil {
-		printf("chunksize = %d, maxsize = %d, datalen = %d\n\t", blk.blkchunk, blk.maxsize, blk.datalen)
 		printf("NULL")
-	} else {
-		blkPrint(blk)
 	}
 }
 
@@ -119,6 +116,9 @@ func createnblock(name string, ln, chunk int) *Nblock {
 	}
 	if findstr(&nblocknames, name) >= 0 {
 		mathError("Named block already exists!!!")
+	}
+	if name == "" {
+		mathError("Block name allocation failed") // addstr() fails in C
 	}
 	res := &Nblock{name: addstr(&nblocknames, name), subtype: V_NOSUBTYPE, id: len(nblocks), blk: blkalloc(ln, chunk)}
 	nblocks = append(nblocks, res)

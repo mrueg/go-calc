@@ -16,11 +16,6 @@ func (v *Value) vNum() *Number  { x, _ := v.p.(*Number); return x }
 func (v *Value) vCom() *Complex { x, _ := v.p.(*Complex); return x }
 func (v *Value) vAddr() *Value  { x, _ := v.p.(*Value); return x }
 
-// isNilNumber reports whether the number in v is missing, whether v holds a
-// real or a complex number.  It stands for C's test of v_num or v_com
-// against NULL, which share a union; the setters store a nil pointer as nil.
-func (v *Value) isNilNumber() bool { return v.p == nil }
-
 func (v *Value) vStr() *String    { x, _ := v.p.(*String); return x }
 func (v *Value) vMat() *Matrix    { x, _ := v.p.(*Matrix); return x }
 func (v *Value) vList() *List     { x, _ := v.p.(*List); return x }
@@ -45,7 +40,6 @@ func setp[T any](v *Value, x *T) {
 }
 
 func (v *Value) setInt(x int)        { v.i = x }
-func (v *Value) setFile(x int)       { v.i = x }
 func (v *Value) setNum(x *Number)    { setp(v, x) }
 func (v *Value) setCom(x *Complex)   { setp(v, x) }
 func (v *Value) setAddr(x *Value)    { setp(v, x) }
@@ -59,7 +53,6 @@ func (v *Value) setRandom(x *Random) { setp(v, x) }
 func (v *Value) setConfig(x *Config) { setp(v, x) }
 func (v *Value) setHash(x *Hash)     { setp(v, x) }
 func (v *Value) setBlock(x *Block)   { setp(v, x) }
-func (v *Value) setOctet(x Octet)    { v.p = x }
 func (v *Value) setNblock(x *Nblock) { setp(v, x) }
 
 // String is a calc string.  Strings may contain NUL bytes, and their
@@ -86,18 +79,34 @@ func (o Octet) buf() []byte {
 	return nil
 }
 
+// ptr returns the address of the byte, or nil if it does not exist.
+func (o Octet) ptr() *byte {
+	if b := o.buf(); o.i >= 0 && o.i < len(b) {
+		return &b[o.i]
+	}
+	return nil
+}
+
+// get returns the byte, 0 if it does not exist.
 func (o Octet) get() uint8 {
-	if b := o.buf(); o.i < len(b) {
-		return b[o.i]
+	if p := o.ptr(); p != nil {
+		return *p
 	}
 	return 0
 }
 
+// set changes the byte if it exists.
 func (o Octet) set(c uint8) {
-	if b := o.buf(); o.i < len(b) {
-		b[o.i] = c
+	if p := o.ptr(); p != nil {
+		*p = c
 	}
 }
+
+// add returns the octet n places further.
+func (o Octet) add(n int) Octet { o.i += n; return o }
+
+// diff returns the distance from o2 to o.
+func (o Octet) diff(o2 Octet) int { return o.i - o2.i }
 
 // Matrix is a matrix of up to MAXDIM dimensions.
 type Matrix struct {
@@ -186,18 +195,4 @@ type NameType struct {
 type StringHead struct {
 	list  []string
 	index map[string]int
-}
-
-// add returns the octet n places further.
-func (o Octet) add(n int) Octet { o.i += n; return o }
-
-// diff returns the distance from o2 to o.
-func (o Octet) diff(o2 Octet) int { return o.i - o2.i }
-
-// ptr returns the address of the octet, for printing.
-func (o Octet) ptr() *byte {
-	if b := o.buf(); o.i < len(b) {
-		return &b[o.i]
-	}
-	return nil
 }

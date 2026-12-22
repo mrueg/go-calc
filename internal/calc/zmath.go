@@ -24,19 +24,17 @@ type Number struct {
 const (
 	baseb = 32 // number of bits in one HALF of the original implementation
 
-	MAXHALF   = 0x7fffffff
-	MAXLONG   = math.MaxInt64
-	MAXFULL   = math.MaxInt64
-	MAXUFULL  = math.MaxUint64
-	MINSFULL  = math.MinInt64
-	MAXULONG  = math.MaxUint64
-	TOPHALF   = 1 << 31
-	BASE1     = 0xffffffff
-	MAXLEN    = 1<<23 - 1 // maximum number of 32 bit words in an integer
-	TEN_MAX   = 49        // largest i for which 10^2^i may be needed
-	BASEDIG   = 10        // decimal digits guaranteed to fit in 32 bits
-	maxZbits  = MAXLEN * baseb
-	halfBytes = baseb / 8
+	MAXHALF  = 0x7fffffff
+	MAXLONG  = math.MaxInt64
+	MAXFULL  = math.MaxInt64
+	MAXUFULL = math.MaxUint64
+	MINSFULL = math.MinInt64
+	MAXULONG = math.MaxUint64
+	TOPHALF  = 1 << 31
+	BASE1    = 0xffffffff
+	MAXLEN   = 1<<23 - 1 // maximum number of 32 bit words in an integer
+	TEN_MAX  = 49        // largest i for which 10^2^i may be needed
+	BASEDIG  = 10        // decimal digits guaranteed to fit in 32 bits
 )
 
 var (
@@ -107,11 +105,7 @@ func zword(z zvalue, i int) uint32 {
 
 // zhalves returns the number of 32 bit words in z; zero occupies one word.
 func zhalves(z zvalue) int {
-	n := (z.BitLen() + baseb - 1) / baseb
-	if n == 0 {
-		n = 1
-	}
-	return n
+	return max((z.BitLen()+baseb-1)/baseb, 1)
 }
 
 func ziszero(z zvalue) bool     { return z.Sign() == 0 }
@@ -319,8 +313,12 @@ func zshift(z zvalue, n int) zvalue {
 		r.Rsh(r, uint(-n))
 		return r.Neg(r)
 	}
-	if n/baseb+1 > MAXLEN {
+	// C calc limits the length of the result only for a shift of 1 or -1.
+	if zisunit(z) && n/baseb+1 > MAXLEN {
 		mathError("zbitvalue: ZVALUE would be too large")
+	}
+	if n > 1<<31 {
+		mathError("Not enough memory")
 	}
 	return new(big.Int).Lsh(z, uint(n))
 }
@@ -351,9 +349,7 @@ func zisonebit(z zvalue) bool {
 
 // zbitvalue returns 2^n, treating negative n as 0.
 func zbitvalue(n int) zvalue {
-	if n < 0 {
-		n = 0
-	}
+	n = max(n, 0)
 	if n/baseb+1 > MAXLEN {
 		mathError("zbitvalue: ZVALUE would be too large")
 	}
@@ -414,10 +410,6 @@ const (
 	BASE    = 1 << 32
 	TOPFULL = 1 << 63
 )
-
-// zcopy returns z.  Values are never modified in place, so there is no need
-// to copy them.
-func zcopy(z zvalue) zvalue { return z }
 
 // BASEB is the number of bits in a HALF of C calc.
 const BASEB = 32

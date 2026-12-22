@@ -2,6 +2,8 @@ package calc_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The expected outputs in testdata were produced by the C version of calc
@@ -17,6 +20,9 @@ import (
 // keeps its state in package variables and is meant to run once a process.
 
 var calcBin string
+
+// runTimeout limits the time of a single run of calc.
+const runTimeout = 2 * time.Minute
 
 func TestMain(m *testing.M) {
 	// calc lists the descriptors it inherits, as the C version does.  The
@@ -117,7 +123,10 @@ func TestCases(t *testing.T) {
 // it is not nil, and returns its output and exit code.
 func runCalcInput(t *testing.T, dir string, input io.Reader, args ...string) (string, int) {
 	t.Helper()
-	cmd := exec.Command(calcBin, args...)
+	// Much longer than any test takes, so that a hang is reported.
+	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, calcBin, args...)
 	cmd.Dir = dir
 	cmd.Env = calcEnv(t.TempDir())
 	cmd.Stdin = input
@@ -125,7 +134,10 @@ func runCalcInput(t *testing.T, dir string, input io.Reader, args ...string) (st
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err := cmd.Run()
-	if ee, ok := err.(*exec.ExitError); ok {
+	if ctx.Err() != nil {
+		t.Fatalf("calc %q did not finish within %v", args, runTimeout)
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 		return out.String(), ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
@@ -255,5 +267,62 @@ func TestPrintfWidth(t *testing.T) {
 	got := runCalc(t, t.TempDir(), "-q", `strprintf("%99999999999999999999d", 3)`)
 	if want := "printf width or precision is too large\n"; !strings.HasPrefix(got, want) {
 		t.Errorf("got %q, want it to start with %q", got, want)
+	}
+}
+
+// TestResults checks results that were wrong, or made calc panic, in earlier
+// versions of this port.  Unless noted, the output is that of C calc.
+func TestResults(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ name, expr, want string }{
+		// Printing or computing must not change numbers that are shared.
+		{"complex print aliasing", `x=-3-2i; y=im(x); print x; print y`, "-3-2i\n-2\n"},
+		{"complex sqrt aliasing", `print sqrt((3+4i)^2,1,32)`, "3+4i\n"},
+
+		// The C code of qcmp compares only the low word of the
+		// denominators here; this port gives the right answer.
+		{"integer and fraction", `b=2^64+1; print 1==1/b, 1/(1/b)`, "0 18446744073709551617\n"},
+
+		{"jacobi modulo 1", `print jacobi(3,1)`, "0\n"},
+		{"rcout", `print rcout(-2^32*7,33)`, "7\n"},
+		{"large shift", `print (3<<268435424)%1000003`, "914164\n"},
+		{"exponential mode", `config("mode","exp"),; config("mode2","frac"),; print 1/200`, "5e-3 /* 1/200 */\n"},
+		{"poly of nested list", `print poly(list(list(3,2)))`, "3\n"}, // C crashes
+		{"poly of one number", `print poly(3)`, "3\n"},
+
+		{"octet comparison", `s="abc"; t="xyz"; print s[0]<t[0], s[0]>t[0]`, "1 0\n"},
+		{"octet pointer out of range", `s="abc"; p=&s[1]; q=p-5; print *q`, "0\n"},
+		{"lowbit of odd octet", `s="abc"; s[0]=1; print lowbit(s[0])`, "0\n"}, // C hangs
+		{"segment out of range", `print "[":segment("abc",-1,100):"]"`, "[]\n"},
+		{"strcasecmp of high characters", `print strcasecmp("\377","\376")`, "-1\n"},
+		{"sizeof file", `print sizeof(files(0))`, "8\n"},
+
+		{"strerror truncates", `print strerror(2^32+2)`, "No such file or directory\n"},
+		{"errsym truncates", `print errsym(2^32+2)`, "E_2\n"},
+
+		{"too many indices", `mat a[2,2]; print a[0,0,0,0,0]`, "Non-matrix argument for matindex\n"},
+		{"stack overflow", "define f(n,a,b,c,d,e,g,h) {return f(n+1);}\nf(1)", "Evaluation stack depth exceeded\n"},
+		{"empty block name", `a=blk("")`, "Block name allocation failed\n"},
+		{"empty function name", `l=list(1); modify(l,"")`, "Cannot save function name\n"},
+		{"pzasusb8 without arguments", `custom("pzasusb8")`, "Non-real argument for pzasusb8\n"}, // undefined in C
+		{"rand message", `randbit(1/2)`, "rand bit count must be an integer\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := runCalc(t, dir, "-q", "-C", tc.expr)
+			if strings.Contains(got, "panic:") || !strings.Contains(got, tc.want) {
+				t.Errorf("calc %q:\n got: %.300q\nwant: %q", tc.expr, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestGetenv checks that an environment variable that is set but empty is
+// not taken for a missing one.
+func TestGetenv(t *testing.T) {
+	t.Setenv("GOCALC_TEST_EMPTY", "")
+	got := runCalc(t, t.TempDir(), "-q", `print isnull(getenv("GOCALC_TEST_EMPTY")), isnull(getenv("GOCALC_TEST_UNSET"))`)
+	if want := "0 1\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

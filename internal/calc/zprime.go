@@ -120,11 +120,7 @@ func zpprime(z zvalue) uint64 {
 	case 3:
 		return 2
 	}
-	if n&1 != 0 {
-		n -= 2
-	} else {
-		n--
-	}
+	n = (n - 2) | 1
 	for !isPrime32(n) {
 		n -= 2
 	}
@@ -140,12 +136,11 @@ func zpix(z zvalue) int {
 		return -1
 	}
 	x := ztofull(z)
-	count := 0
-	i := uint64(0)
-	for ; i < x>>18; i++ {
-		count += int(pi18b[i])
+	count := countPrimes(x>>18<<18, x)
+	for _, n := range pi18b[:x>>18] {
+		count += int(n)
 	}
-	return count + countPrimes(i<<18, x)
+	return count
 }
 
 // countPrimes counts the primes in [lo, hi], where lo is even and the
@@ -164,10 +159,7 @@ func countPrimes(lo, hi uint64) int {
 		if p*p > hi {
 			break
 		}
-		m := (lo + p) / p * p
-		if m < p*p {
-			m = p * p
-		}
+		m := max((lo+p)/p*p, p*p)
 		if m&1 == 0 {
 			m += p
 		}
@@ -209,9 +201,7 @@ func smallFactor(z zvalue, limit uint64) uint64 {
 		return 2
 	}
 	if !zgtmaxufull(z) {
-		if isqr := fsqrt(ztofull(z)); limit > isqr {
-			limit = isqr
-		}
+		limit = min(limit, fsqrt(ztofull(z)))
 	}
 	return firstFactor(z, limit, math.MaxInt)
 }
@@ -331,7 +321,7 @@ func zprimetest(z zvalue, count int, skip zvalue) bool {
 	}
 	ik := zlowbit(zm1)
 	z1 := zshift(zm1, -ik)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		switch {
 		case kind == 0 && rp != nil:
 			minus := zsub(z, rp.one)
@@ -354,21 +344,17 @@ func zprimetest(z zvalue, count int, skip zvalue) bool {
 			base = zadd(base, one)
 		}
 		z3 := zpowermod(base, z1, z)
-		for ij := 0; ; {
-			if zisone(z3) {
-				if ij != 0 {
-					return false
-				}
-				break
-			}
-			if !zcmp(z3, zm1) {
-				break
-			}
-			ij++
+		if zisone(z3) {
+			continue
+		}
+		for ij := 1; zcmp(z3, zm1); ij++ {
 			if ij >= ik {
 				return false
 			}
 			z3 = new(big.Int).Mod(zsquare(z3), z)
+			if zisone(z3) {
+				return false
+			}
 		}
 	}
 	return true

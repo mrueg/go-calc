@@ -2,7 +2,6 @@ package calc
 
 import (
 	"encoding/binary"
-	"fmt"
 	"math/big"
 	"math/bits"
 )
@@ -68,18 +67,14 @@ func (d *sha1Info) count(n uint32) {
 }
 
 func sha1Init(state *Hash) {
-	dig := &state.sha1
-	dig.digest = [5]uint32{0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0}
-	dig.countLo = 0
-	dig.countHi = 0
-	dig.datalen = 0
+	state.sha1 = sha1Info{digest: [SHA1_DIGESTWORDS]uint32{0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0}}
 }
 
 // sha1Transform runs the compression function.  Like the C code it changes
 // W in place.
 func sha1Transform(digest *[5]uint32, W *[16]uint32) {
 	a, b, c, d, e := digest[0], digest[1], digest[2], digest[3], digest[4]
-	for i := 0; i < 80; i++ {
+	for i := range 80 {
 		var w uint32
 		if i < 16 {
 			w = W[i]
@@ -155,7 +150,7 @@ func sha1Final(state *Hash) {
 	}
 	if count >= SHA1_CHUNKSIZE-8 {
 		sha1Transform(&dig.digest, &dig.data)
-		for i := 0; i < SHA1_HIGH; i++ {
+		for i := range SHA1_HIGH {
 			dig.data[i] = 0
 		}
 	}
@@ -210,7 +205,6 @@ func sha1InitState(state *Hash) {
 	state.base = SHA1_BASE
 	state.chunksize = SHA1_CHUNKSIZE
 	state.unionsize = sha1InfoSize
-	state.sha1 = sha1Info{}
 	sha1Init(state)
 }
 
@@ -235,7 +229,7 @@ func sha1Cmp(a, b *Hash) int {
 	if x.countLo != y.countLo || x.countHi != y.countHi || x.datalen != y.datalen {
 		return 1
 	}
-	for i := 0; i < int(x.datalen); i++ {
+	for i := range int(x.datalen) {
 		if x.getByte(i) != y.getByte(i) {
 			return 1
 		}
@@ -246,12 +240,8 @@ func sha1Cmp(a, b *Hash) int {
 func sha1Print(state *Hash) {
 	if conf.calcDebug&CALCDBG_HASH_STATE != 0 {
 		d := &state.sha1
-		buf := fmt.Sprintf("sha1: 0x%08x%08x%08x%08x%08x data: %d octets",
+		mathFmt("sha1: 0x%08x%08x%08x%08x%08x data: %d octets",
 			d.digest[0], d.digest[1], d.digest[2], d.digest[3], d.digest[4], d.datalen)
-		if len(buf) > DEBUG_SIZE-1 {
-			buf = buf[:DEBUG_SIZE-1]
-		}
-		mathStr(buf)
 	} else {
 		mathStr("sha1 hash state")
 	}

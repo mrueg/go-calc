@@ -71,12 +71,22 @@ func zredcencode(rp *Redc, z1 zvalue) zvalue {
 	return new(big.Int).Mod(zmul(z1, rp.one), rp.mod)
 }
 
+// zredcdecode converts z1 from REDC form.  Like C calc, it ignores the sign
+// of a multiple of 2^(32*len).
 func zredcdecode(rp *Redc, z1 zvalue) zvalue {
+	if zisneg(z1) && zlowbit(z1) >= rp.ln*baseb {
+		z1 = zneg(z1)
+	}
+	return zredcreduce(rp, z1)
+}
+
+// zredcreduce computes z1 * 2^(-32*len) mod the modulus.
+func zredcreduce(rp *Redc, z1 zvalue) zvalue {
 	return new(big.Int).Mod(zmul(z1, rp.rinv), rp.mod)
 }
 
 func zredcmul(rp *Redc, z1, z2 zvalue) zvalue {
-	return zredcdecode(rp, new(big.Int).Mod(zmul(z1, z2), rp.mod))
+	return zredcreduce(rp, new(big.Int).Mod(zmul(z1, z2), rp.mod))
 }
 
 func zredcsquare(rp *Redc, z1 zvalue) zvalue { return zredcmul(rp, z1, z1) }
@@ -91,5 +101,5 @@ func zredcpower(rp *Redc, z1, z2 zvalue) zvalue {
 	if ziszero(z1) {
 		return itoz(b2i(ziszero(z2)))
 	}
-	return zredcencode(rp, zpowermod(zredcdecode(rp, z1), z2, rp.mod))
+	return zredcencode(rp, zpowermod(zredcreduce(rp, z1), z2, rp.mod))
 }

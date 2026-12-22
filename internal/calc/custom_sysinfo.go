@@ -1,11 +1,9 @@
 package calc
 
 // cSysinfo returns, or lists, calc build values (custom/c_sysinfo.c).
-func cSysinfo(name string, count int, vals []*Value) Value {
-	var result Value
-	result.vType = V_NULL
+func cSysinfo(name string, vals []*Value) Value {
 	switch {
-	case count == 0:
+	case len(vals) == 0:
 		sysinfoNameMeaning()
 	case vals[0].vType == V_NUM:
 		q := vals[0].vNum()
@@ -23,28 +21,20 @@ func cSysinfo(name string, count int, vals []*Value) Value {
 			mathError("sysinfo: arg must be string, 0, 1 or 2")
 		}
 	case vals[0].vType == V_STR:
-		buf := []byte(vals[0].vStr().text())
-		for i, c := range buf {
-			if c >= 'a' && c <= 'z' {
-				buf[i] = c - 'a' + 'A'
-			}
-		}
+		buf := stringtoupper(makestring(vals[0].vStr().text())).text()
 		for _, p := range sysInfo {
-			if p.name == string(buf) {
-				if p.isStr {
-					result.vType = V_STR
-					result.setStr(makenewstring(p.str))
-				} else {
-					result.vType = V_NUM
-					result.setNum(utoq(p.nmbr))
-				}
-				break
+			if p.name != buf {
+				continue
 			}
+			if p.isStr {
+				return strValue(makenewstring(p.str))
+			}
+			return numValue(utoq(p.nmbr))
 		}
 	default:
 		mathError("sysinfo: arg must be string, 0, 1 or 2")
 	}
-	return result
+	return Value{}
 }
 
 func sysinfoTab() string { return tern(conf.tabOk, "\t", "") }

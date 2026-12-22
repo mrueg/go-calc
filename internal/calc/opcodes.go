@@ -1,31 +1,18 @@
 package calc
 
-// initstack: Initialize the stack.
+import "math/bits"
 
-// oNop: The various opcodes
-func oNop(fp *Func) {
-
-}
+func oNop(fp *Func) {}
 
 func oLocaladdr(fp *Func, locals []Value, index int) {
-	if uint64(index) >= uint64(fp.fLocalcount) {
+	if uint(index) >= uint(len(locals)) {
 		mathError("Bad local variable index")
 	}
-	lv := &locals[index]
-	sp++
-	stk(0).setAddr(lv)
-	stk(0).vType = V_ADDR
-	stk(0).vSubtype = V_NOSUBTYPE
+	push(Value{vType: V_ADDR, p: &locals[index]})
 }
 
 func oGlobaladdr(fp *Func, gp *Global) {
-	if gp == nil {
-		mathError("Global variable \"%s\" not initialized", gp.gName)
-	}
-	sp++
-	stk(0).setAddr(&gp.gValue)
-	stk(0).vType = V_ADDR
-	stk(0).vSubtype = V_NOSUBTYPE
+	push(Value{vType: V_ADDR, p: &gp.gValue})
 }
 
 func oParamaddr(fp *Func, argcount int, args []Value, index int) {
@@ -33,28 +20,22 @@ func oParamaddr(fp *Func, argcount int, args []Value, index int) {
 		mathError("Bad parameter index")
 	}
 	av := &args[index]
-	sp++
 	if av.vType == V_OCTET || av.vType == V_ADDR {
-		*stk(0) = *av
+		push(*av)
 		return
 	}
-	stk(0).setAddr(av)
-	stk(0).vType = V_ADDR
+	push(Value{vType: V_ADDR, p: av})
 }
 
 func oLocalvalue(fp *Func, locals []Value, index int) {
-	if uint64(index) >= uint64(fp.fLocalcount) {
+	if uint(index) >= uint(len(locals)) {
 		mathError("Bad local variable index")
 	}
-	lv := &locals[index]
 	sp++
-	copyvalue(lv, stk(0))
+	copyvalue(&locals[index], stk(0))
 }
 
 func oGlobalvalue(fp *Func, gp *Global) {
-	if gp == nil {
-		mathError("Global variable not defined")
-	}
 	sp++
 	copyvalue(&gp.gValue, stk(0))
 }
@@ -63,26 +44,17 @@ func oParamvalue(fp *Func, argcount int, args []Value, index int) {
 	if index >= argcount {
 		mathError("Bad parameter index")
 	}
-	av := &args[index]
-	if av.vType == V_ADDR {
-		av = av.vAddr()
-	}
 	sp++
-	copyvalue(av, stk(0))
+	copyvalue(deref(&args[index]), stk(0))
 }
 
 func oArgvalue(fp *Func, argcount int, args []Value) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_NUM || qisneg(vp.vNum()) || qisfrac(vp.vNum()) {
 		mathError("Illegal argument for arg function")
 	}
 	if qiszero(vp.vNum()) {
-		stk(0).setNum(itoq(argcount))
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
+		*stk(0) = numValue(itoq(argcount))
 		return
 	}
 	index := qtoi(vp.vNum()) - 1
@@ -95,10 +67,7 @@ func oNumber(fp *Func, arg int) {
 	if q == nil {
 		mathError("Numeric constant value not found")
 	}
-	sp++
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	push(numValue(q))
 }
 
 func oImaginary(fp *Func, arg int) {
@@ -106,226 +75,160 @@ func oImaginary(fp *Func, arg int) {
 	if q == nil {
 		mathError("Numeric constant value not found")
 	}
-	sp++
-	stk(0).vSubtype = V_NOSUBTYPE
-	if qiszero(q) {
-		stk(0).setNum(q)
-		stk(0).vType = V_NUM
-		return
-	}
-	c := comalloc()
-	c.imag = q
-	stk(0).setCom(c)
-	stk(0).vType = V_COM
+	push(complexValue(&Complex{qzero, q}))
 }
 
-func oString(fp *Func, arg int) {
-	sp++
-	stk(0).setStr(findstring(arg))
-	stk(0).vType = V_STR
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oString(fp *Func, arg int) { push(strValue(findstring(arg))) }
 
-func oUndef(fp *Func) {
-	sp++
-	stk(0).vType = V_NULL
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oUndef(fp *Func) { push(Value{}) }
 
 func oMatcreate(fp *Func, dim int) {
-	var minv [MAXDIM]int
-	var maxv [MAXDIM]int
-	var i int
 	if dim < 0 || dim > MAXDIM {
 		mathError("Bad dimension %d for matrix", dim)
 	}
+	var minv, maxv [MAXDIM]int
 	size := 1
-	for i = dim - 1; i >= 0; i-- {
-		v1 := stk(-1)
-		v2 := stk(0)
-		if v1.vType == V_ADDR {
-			v1 = v1.vAddr()
-		}
-		if v2.vType == V_ADDR {
-			v2 = v2.vAddr()
-		}
+	for i := dim - 1; i >= 0; i-- {
+		v1, v2 := top2()
 		if v1.vType != V_NUM || v2.vType != V_NUM {
 			mathError("Non-numeric bounds for matrix")
 		}
-		num1 := v1.vNum()
-		num2 := v2.vNum()
+		num1, num2 := v1.vNum(), v2.vNum()
 		if qisfrac(num1) || qisfrac(num2) {
 			mathError("Non-integral bounds for matrix")
 		}
 		if zge31b(num1.num) || zge31b(num2.num) {
 			mathError("Very large bounds for matrix")
 		}
-		minv[i] = qtoi(num1)
-		maxv[i] = qtoi(num2)
-		if minv[i] > maxv[i] {
-			tmp := minv[i]
-			minv[i] = maxv[i]
-			maxv[i] = tmp
-		}
-		size *= (maxv[i] - minv[i]) + 1
+		b1, b2 := qtoi(num1), qtoi(num2)
+		minv[i], maxv[i] = min(b1, b2), max(b1, b2)
+		size *= maxv[i] - minv[i] + 1
 		if size > 10000000 {
 			mathError("Very large size for matrix")
 		}
-		sp--
-		sp--
+		sp -= 2
 	}
 	mp := matalloc(size)
 	mp.mDim = dim
-	for i = 0; i < dim; i++ {
-		mp.mMin[i] = minv[i]
-		mp.mMax[i] = maxv[i]
-	}
-	sp++
-	stk(0).vType = V_MAT
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setMat(mp)
+	mp.mMin = minv
+	mp.mMax = maxv
+	push(matValue(mp))
 }
 
-func oEleminit(fp *Func, index int) {
-	var oldvp *Value
-	var tmp Value
-	var ptr []byte
-	var blk *Block
-	vp := stk(-1)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
+// blockOf returns the block of an unnamed or named block value.
+func blockOf(vp *Value) *Block {
+	if vp.vType == V_BLOCK {
+		return vp.vBlock()
 	}
-	if vp.vType < 0 {
-		sp--
+	return vp.vNblock().blk
+}
+
+// oEleminit initializes the element at an index of the value below the top
+// with the top value, which it pops.  Errors are only counted.
+func oEleminit(fp *Func, index int) {
+	v1, v2 := top2()
+	fromaddr := stk(0).vType == V_ADDR
+	sp--
+	if v1.vType < 0 {
 		errorValue(E_INIT_01)
 		return
 	}
-	if vp.vSubtype&V_NOCOPYTO != 0 {
-		sp--
+	if v1.vSubtype&V_NOCOPYTO != 0 {
 		errorValue(E_INIT_02)
 		return
 	}
-	switch vp.vType {
+	var oldvp *Value
+	switch v1.vType {
 	case V_MAT:
-		if index < 0 || index >= vp.vMat().mSize {
-			sp--
-			errorValue(E_INIT_03)
-			return
+		if tbl := v1.vMat().mTable; index >= 0 && index < len(tbl) {
+			oldvp = &tbl[index]
 		}
-		oldvp = &vp.vMat().mTable[index]
 	case V_OBJ:
-		if index < 0 || index >= vp.vObj().oActions.oaCount {
-			sp--
-			errorValue(E_INIT_03)
-			return
+		if tbl := v1.vObj().oTable; index >= 0 && index < len(tbl) {
+			oldvp = &tbl[index]
 		}
-		oldvp = &vp.vObj().oTable[index]
 	case V_LIST:
-		oldvp = listfindex(vp.vList(), index)
-		if oldvp == nil {
-			sp--
-			errorValue(E_INIT_03)
-			return
-		}
+		oldvp = listfindex(v1.vList(), index)
 	case V_STR:
-		if index < 0 || uint64(index) >= uint64(len(vp.vStr().sStr)) {
-			sp--
+		s := v1.vStr().sStr
+		if index < 0 || index >= len(s) {
 			errorValue(E_INIT_03)
 			return
 		}
-		ptr = vp.vStr().sStr[index : index+1]
-		vp = stk(0)
-		if vp.vType == V_ADDR {
-			vp = vp.vAddr()
-		}
-		copy2octet(vp, ptr)
-		sp--
+		copy2octet(v2, s[index:])
 		return
 	case V_NBLOCK, V_BLOCK:
-		if vp.vType == V_NBLOCK {
-			blk = vp.vNblock().blk
-			if blk.data == nil {
-				sp--
-				errorValue(E_INIT_04)
-				return
-			}
-		} else {
-			blk = vp.vBlock()
+		blk := blockOf(v1)
+		if v1.vType == V_NBLOCK && blk.data == nil {
+			errorValue(E_INIT_04)
+			return
 		}
-		if index >= blk.maxsize {
-			sp--
+		if index < 0 || index >= blk.maxsize {
 			errorValue(E_INIT_03)
 			return
 		}
-		ptr = blk.data[index : index+1]
-		vp = stk(0)
-		if vp.vType == V_ADDR {
-			vp = vp.vAddr()
-		}
-		copy2octet(vp, ptr)
-		if index >= blk.datalen {
-			blk.datalen = index + 1
-		}
-		sp--
+		copy2octet(v2, blk.data[index:])
+		blk.datalen = max(blk.datalen, index+1)
 		return
 	default:
-		sp--
 		errorValue(E_INIT_05)
 		return
 	}
-	vp = popv()
-	subtype := uint16(oldvp.vSubtype)
+	if oldvp == nil {
+		errorValue(E_INIT_03)
+		return
+	}
+	subtype := oldvp.vSubtype
 	if subtype&V_NOASSIGNTO != 0 {
-		freevalue(vp)
 		errorValue(E_INIT_06)
 		return
 	}
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-		if vp == oldvp {
-			return
-		}
-		copyvalue(vp, &tmp)
+	if v2 == oldvp {
+		return
+	}
+	var tmp Value
+	if fromaddr {
+		copyvalue(v2, &tmp)
 	} else {
-		tmp = *vp
+		tmp = *v2
 	}
-	if subtype&V_NONEWVALUE != 0 && comparevalue(oldvp, &tmp) {
-		freevalue(&tmp)
+	switch {
+	case subtype&V_NONEWVALUE != 0 && compareCopy(oldvp, tmp):
 		errorValue(E_INIT_07)
-		return
-	}
-	if subtype&V_NONEWTYPE != 0 && oldvp.vType != tmp.vType {
-		freevalue(&tmp)
+	case subtype&V_NONEWTYPE != 0 && oldvp.vType != tmp.vType:
 		errorValue(E_INIT_08)
-		return
-	}
-	if subtype&V_NOERROR != 0 && tmp.vType < 0 {
+	case subtype&V_NOERROR != 0 && tmp.vType < 0:
 		errorValue(E_INIT_09)
-		return
-	}
-	if tmp.vSubtype&(V_NOASSIGNFROM|V_NOCOPYFROM) != 0 {
-		freevalue(&tmp)
+	case tmp.vSubtype&(V_NOASSIGNFROM|V_NOCOPYFROM) != 0:
 		errorValue(E_INIT_10)
-		return
+	default:
+		tmp.vSubtype |= subtype
+		*oldvp = tmp
 	}
-	tmp.vSubtype |= oldvp.vSubtype
-	freevalue(oldvp)
-	*oldvp = tmp
 }
 
-// oIndexaddr is described as follows.
-//
-// given:
-//
-//	fp              function to calculate
-//	dim             dimension of matrix
-//	writeflag       nonzero if element will be written
+// singleindex returns the index into a value with one dimension: what names
+// its kind in error messages.
+func singleindex(what string, dim int, indices []*Value) int {
+	if dim != 1 {
+		mathError("%s has only one dimension", what)
+	}
+	if indices[0].vType != V_NUM {
+		mathError("Non-numeric index for %s", what)
+	}
+	q := indices[0].vNum()
+	if qisfrac(q) {
+		mathError("Non-integral index for %s", what)
+	}
+	if zge31b(q.num) || zisneg(q.num) {
+		mathError("Index out of bounds for %s", what)
+	}
+	return ztoi(q.num)
+}
+
+// oIndexaddr replaces a value and dim indices by the address of the indexed
+// element.  A nonzero writeflag creates missing elements of an association.
 func oIndexaddr(fp *Func, dim int, writeflag int) {
-	var i int
-	var indices [MAXDIM]*Value
-	var index int
-	var ret Value
-	flag := writeflag != 0
 	if dim < 0 {
 		mathError("Negative dimension for indexing")
 	}
@@ -336,125 +239,64 @@ func oIndexaddr(fp *Func, dim int, writeflag int) {
 		}
 		val = val.vAddr()
 	}
-	var blk *Block
-	blk = nil
-	vp := stk(-dim + 1)
-	for i = 0; i < dim; i++ {
-		if vp.vType == V_ADDR {
-			indices[i] = vp.vAddr()
-		} else {
-			indices[i] = vp
-		}
-		vp = vinc(vp, 1)
+	var buf [MAXDIM]*Value
+	indices := buf[:]
+	if dim > MAXDIM {
+		indices = make([]*Value, dim)
 	}
+	for i := range dim {
+		indices[i] = deref(stk(i - dim + 1))
+	}
+	var vp *Value
 	switch val.vType {
 	case V_MAT:
-		vp = matindex(val.vMat(), flag, dim, indices[:])
+		vp = matindex(val.vMat(), writeflag != 0, dim, indices)
 	case V_ASSOC:
-		vp = associndex(val.vAssoc(), flag, dim, indices[:])
+		vp = associndex(val.vAssoc(), writeflag != 0, dim, indices)
 	case V_NBLOCK, V_BLOCK:
-		if val.vType == V_BLOCK {
-			blk = val.vBlock()
-		} else {
-			blk = val.vNblock().blk
-		}
+		blk := blockOf(val)
 		if blk.data == nil {
 			mathError("Freed block")
 		}
-		if dim != 1 {
-			mathError("block has only one dimension")
-		}
-		if indices[0].vType != V_NUM {
-			mathError("Non-numeric index for block")
-		}
-		if qisfrac(indices[0].vNum()) {
-			mathError("Non-integral index for block")
-		}
-		if zge31b(indices[0].vNum().num) || zisneg(indices[0].vNum().num) {
-			mathError("Index out of bounds for block")
-		}
-		index = ztoi(indices[0].vNum().num)
+		index := singleindex("block", dim, indices)
 		if index >= blk.maxsize {
 			mathError("Index out of bounds for block")
 		}
-		if index >= blk.datalen {
-			blk.datalen = index + 1
-		}
-		ret.vType = V_OCTET
-		ret.vSubtype = val.vSubtype
-		ret.setOctet(Octet{blk: blk, i: index})
-		sp--
-		*stk(0) = ret
+		blk.datalen = max(blk.datalen, index+1)
+		replace2(Value{vType: V_OCTET, vSubtype: val.vSubtype, p: Octet{blk: blk, i: index}})
 		return
 	case V_STR:
-		if dim != 1 {
-			mathError("string has only one dimension")
-		}
-		if indices[0].vType != V_NUM {
-			mathError("Non-numeric index for string")
-		}
-		if qisfrac(indices[0].vNum()) {
-			mathError("Non-integral index for string")
-		}
-		if zge31b(indices[0].vNum().num) || zisneg(indices[0].vNum().num) {
+		index := singleindex("string", dim, indices)
+		if index >= len(val.vStr().sStr) {
 			mathError("Index out of bounds for string")
 		}
-		index = ztoi(indices[0].vNum().num)
-		if index < 0 || uint64(index) >= uint64(len(val.vStr().sStr)) {
-			mathError("Index out of bounds for string")
-		}
-		ret.vType = V_OCTET
-		ret.vSubtype = val.vSubtype
-		ret.setOctet(Octet{str: val.vStr(), i: index})
-		sp--
-		*stk(0) = ret
+		replace2(Value{vType: V_OCTET, vSubtype: val.vSubtype, p: Octet{str: val.vStr(), i: index}})
 		return
 	case V_LIST:
-		if dim != 1 {
-			mathError("list has only one dimension")
-		}
-		if indices[0].vType != V_NUM {
-			mathError("Non-numeric index for list")
-		}
-		if qisfrac(indices[0].vNum()) {
-			mathError("Non-integral index for list")
-		}
-		if zge31b(indices[0].vNum().num) || zisneg(indices[0].vNum().num) {
-			mathError("Index out of bounds for list")
-		}
-		index = ztoi(indices[0].vNum().num)
-		vp = listfindex(val.vList(), index)
+		vp = listfindex(val.vList(), singleindex("list", dim, indices))
 		if vp == nil {
 			mathError("Index out of bounds for list")
 		}
 	default:
 		mathError("Illegal value for indexing")
 	}
-	for postDec(&dim) > 0 {
-		sp--
-	}
+	sp -= dim
 	stk(0).vType = V_ADDR
 	stk(0).setAddr(vp)
 }
 
 func oElemaddr(fp *Func, index int) {
-	var mp *Matrix
-	var op *Object
-	var offset int
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = stk(0).vAddr()
-	}
+	vp := top()
 	switch vp.vType {
 	case V_MAT:
-		mp = vp.vMat()
+		mp := vp.vMat()
 		if index < 0 || index >= mp.mSize {
 			mathError("Non-existent element for matrix")
 		}
 		vp = &mp.mTable[index]
 	case V_OBJ:
-		op = vp.vObj()
-		offset = objoffset(op, index)
+		op := vp.vObj()
+		offset := objoffset(op, index)
 		if offset < 0 {
 			mathError("Non-existent element for object")
 		}
@@ -477,34 +319,23 @@ func oElemvalue(fp *Func, index int) {
 }
 
 func oObjcreate(fp *Func, arg int) {
-	sp++
-	stk(0).vType = V_OBJ
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setObj(objalloc(arg))
+	push(Value{vType: V_OBJ, p: objalloc(arg)})
 }
 
 func oAssign(fp *Func) {
-	var vp *Value
-	var tmp Value
-	var octet uint8
 	vr := stk(-1)
 	if vr.vType == V_OCTET {
-		if vr.vSubtype&V_NOCOPYTO != 0 {
-			sp--
+		vp := top()
+		sp--
+		switch {
+		case vr.vSubtype&V_NOCOPYTO != 0:
 			*stk(0) = errorValue(E_ASSIGN_1)
 			return
-		}
-		vp = stk(0)
-		if vp.vType == V_ADDR {
-			vp = vp.vAddr()
-		}
-		if vp.vSubtype&V_NOCOPYFROM != 0 || vp.vType < 0 {
-			sp--
+		case vp.vSubtype&V_NOCOPYFROM != 0 || vp.vType < 0:
 			*stk(0) = errorValue(E_ASSIGN_2)
 			return
 		}
-		octet = copyoctet(vp)
-		sp--
+		octet := copyoctet(vp)
 		if vr.vSubtype&V_NONEWVALUE != 0 && vr.vOctet().get() != octet {
 			*stk(0) = errorValue(E_ASSIGN_3)
 			return
@@ -513,28 +344,24 @@ func oAssign(fp *Func) {
 		return
 	}
 	if vr.vType != V_ADDR {
-		sp--
-		*stk(0) = errorValue(E_ASSIGN_4)
+		replace2(errorValue(E_ASSIGN_4))
 		return
 	}
 	vr = vr.vAddr()
-	subtype := uint16(vr.vSubtype)
+	subtype := vr.vSubtype
 	if subtype&V_NOASSIGNTO != 0 {
-		sp--
-		*stk(0) = errorValue(E_ASSIGN_5)
+		replace2(errorValue(E_ASSIGN_5))
 		return
 	}
-	vp = stk(0)
 	if vr.vType == V_OBJ {
-		if vp.vType == V_ADDR {
-			vp = vp.vAddr()
-		}
-		objcall(OBJ_ASSIGN, vr, vp, NULL_VALUE)
+		objcall(OBJ_ASSIGN, vr, top(), NULL_VALUE)
 		sp--
 		return
 	}
-	sp--
-	if vp.vType == V_ADDR {
+	vp := popv()
+	var tmp Value
+	switch vp.vType {
+	case V_ADDR:
 		vp = vp.vAddr()
 		if vp == vr {
 			return
@@ -544,36 +371,32 @@ func oAssign(fp *Func) {
 			return
 		}
 		copyvalue(vp, &tmp)
-	} else if vp.vType == V_OCTET {
+	case V_OCTET:
 		copyvalue(vp, &tmp)
-	} else {
+	default:
 		tmp = *vp
 	}
-	// comparevalue may keep its argument's address, so it is given a
-	// copy: passing &tmp would move tmp to the heap on every assignment.
-	if subtype&V_NONEWVALUE != 0 && compareCopy(vr, tmp) {
-		freevalue(&tmp)
-		*stk(0) = errorValue(E_ASSIGN_7)
-		return
+	if subtype != 0 {
+		// comparevalue may keep its argument's address, so it is given a
+		// copy: passing &tmp would move tmp to the heap on every assignment.
+		switch {
+		case subtype&V_NONEWVALUE != 0 && compareCopy(vr, tmp):
+			*stk(0) = errorValue(E_ASSIGN_7)
+			return
+		case subtype&V_NONEWTYPE != 0 && vr.vType != tmp.vType:
+			*stk(0) = errorValue(E_ASSIGN_8)
+			return
+		case subtype&V_NOERROR != 0 && tmp.vType < 0:
+			*stk(0) = errorValue(E_ASSIGN_9)
+			return
+		}
 	}
-	if subtype&V_NONEWTYPE != 0 && vr.vType != tmp.vType {
-		freevalue(&tmp)
-		*stk(0) = errorValue(E_ASSIGN_8)
-		return
-	}
-	if subtype&V_NOERROR != 0 && tmp.vType < 0 {
-		*stk(0) = errorValue(E_ASSIGN_9)
-		return
-	}
-	freevalue(vr)
+	tmp.vSubtype |= subtype
 	*vr = tmp
-	vr.vSubtype |= uint32(subtype)
 }
 
 func oAssignback(fp *Func) {
-	tmp := *stk(-1)
-	*stk(-1) = *stk(0)
-	*stk(0) = tmp
+	*stk(-1), *stk(0) = *stk(0), *stk(-1)
 	oAssign(fp)
 }
 
@@ -597,90 +420,82 @@ func oPtr(fp *Func) {
 	}
 }
 
+// derefptr turns a pointer into what it points to, and reports whether vp
+// was a pointer.
+func derefptr(vp *Value) bool {
+	switch vp.vType {
+	case V_OPTR:
+		vp.vType = V_OCTET
+	case V_VPTR:
+		vp.vType = V_ADDR
+	case V_SPTR:
+		vp.vType = V_STR
+	case V_NPTR:
+		vp.vType = V_NUM
+		if isFreed(vp.vNum()) {
+			vp.vType = V_NULL
+		}
+	default:
+		return false
+	}
+	return true
+}
+
 func oDeref(fp *Func) {
 	vp := stk(0)
-	if stk(0).vType == V_OCTET {
-		stk(0).setNum(itoq(int(vp.vOctet().get())))
-		stk(0).vType = V_NUM
+	switch vp.vType {
+	case V_OCTET:
+		vp.setNum(itoq(int(vp.vOctet().get())))
+		vp.vType = V_NUM
 		return
-	}
-	if stk(0).vType == V_OPTR {
-		stk(0).vType = V_OCTET
-		return
-	}
-	if stk(0).vType == V_VPTR {
-		stk(0).vType = V_ADDR
-		return
-	}
-	if stk(0).vType == V_SPTR {
-		stk(0).vType = V_STR
-		return
-	}
-	if stk(0).vType == V_NPTR {
-		if isFreed(stk(0).vNum()) {
-			stk(0).vType = V_NULL
-			return
+	case V_ADDR:
+	default:
+		if !derefptr(vp) {
+			*vp = errorValue(E_INVALID_DEREF)
 		}
-		stk(0).vType = V_NUM
-		return
-	}
-	if stk(0).vType != V_ADDR {
-		*stk(0) = errorValue(E_INVALID_DEREF)
 		return
 	}
 	vp = vp.vAddr()
 	switch vp.vType {
 	case V_ADDR, V_OCTET:
 		*stk(0) = *vp
-	case V_OPTR:
-		*stk(0) = *vp
-		stk(0).vType = V_OCTET
-	case V_VPTR:
-		*stk(0) = *vp
-		stk(0).vType = V_ADDR
-	case V_SPTR:
-		*stk(0) = *vp
-		stk(0).vType = V_STR
 	case V_NPTR:
-		if isFreed(vp.vNum()) {
-			stk(0).vType = V_NULL
-			break
-		}
-		stk(0).vType = V_NUM
 		stk(0).setNum(vp.vNum())
+		stk(0).vType = V_NPTR
+		derefptr(stk(0))
+	case V_OPTR, V_VPTR, V_SPTR:
+		*stk(0) = *vp
+		derefptr(stk(0))
 	default:
 		copyvalue(vp, stk(0))
 	}
 }
 
 func oSwap(fp *Func) {
-	var tmp Value
 	v1 := popv()
 	v2 := stk(0)
-	if v1.vType == V_OCTET && v2.vType == V_OCTET {
-		if v1.vOctet() != v2.vOctet() && (v1.vSubtype|v2.vSubtype)&(V_NOCOPYTO|V_NOCOPYFROM) != 0 {
+	switch {
+	case v1.vType == V_OCTET && v2.vType == V_OCTET:
+		o1, o2 := v1.vOctet(), v2.vOctet()
+		if o1 != o2 && (v1.vSubtype|v2.vSubtype)&(V_NOCOPYTO|V_NOCOPYFROM) != 0 {
 			*stk(0) = errorValue(E_SWAP_1)
 			return
 		}
-		usb := v1.vOctet().get()
-		v1.vOctet().set(v2.vOctet().get())
-		v2.vOctet().set(usb)
-	} else if v1.vType == V_ADDR && v2.vType == V_ADDR {
-		v1 = v1.vAddr()
-		v2 = v2.vAddr()
+		b1, b2 := o1.get(), o2.get()
+		o1.set(b2)
+		o2.set(b1)
+	case v1.vType == V_ADDR && v2.vType == V_ADDR:
+		v1, v2 = v1.vAddr(), v2.vAddr()
 		if v1 != v2 && (v1.vSubtype|v2.vSubtype)&(V_NOASSIGNTO|V_NOASSIGNFROM) != 0 {
 			*stk(0) = errorValue(E_SWAP_2)
 			return
 		}
-		tmp = *v1
-		*v1 = *v2
-		*v2 = tmp
-	} else {
+		*v1, *v2 = *v2, *v1
+	default:
 		*stk(0) = errorValue(E_SWAP_3)
 		return
 	}
-	stk(0).vType = V_NULL
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = Value{}
 }
 
 // octetAsNum returns v, or for an octet a new number value with its value.
@@ -694,815 +509,344 @@ func octetAsNum(v *Value) *Value {
 	return &w
 }
 
+// top2num is top2 with octets replaced by numbers.
+func top2num() (v1, v2 *Value) {
+	v1, v2 = top2()
+	return octetAsNum(v1), octetAsNum(v2)
+}
+
 func oAdd(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	v1, v2 = octetAsNum(v1), octetAsNum(v2)
+	v1, v2 := top2num()
 	addvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oSub(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	v1, v2 = octetAsNum(v1), octetAsNum(v2)
+	v1, v2 := top2num()
 	subvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oMul(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	v1, v2 = octetAsNum(v1), octetAsNum(v2)
+	v1, v2 := top2num()
 	mulvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oPower(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	powvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oDiv(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	v1, v2 = octetAsNum(v1), octetAsNum(v2)
+	v1, v2 := top2num()
 	divvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oQuo(fp *Func) {
 	var tmp Value
-	var null Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	null.vType = V_NULL
-	null.vSubtype = V_NOSUBTYPE
-	quovalue(v1, v2, &null, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	v1, v2 := top2()
+	quovalue(v1, v2, &Value{}, &tmp)
+	replace2(tmp)
 }
 
 func oMod(fp *Func) {
 	var tmp Value
-	var null Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	null.vType = V_NULL
-	null.vSubtype = V_NOSUBTYPE
-	modvalue(v1, v2, &null, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	v1, v2 := top2()
+	modvalue(v1, v2, &Value{}, &tmp)
+	replace2(tmp)
 }
 
 func oAnd(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	andvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oOr(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	orvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oXor(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	xorvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oComp(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	compvalue(vp, &tmp)
-	freevalue(stk(0))
+	compvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oNot(fp *Func) {
-	r := 0
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType == V_OBJ {
-		val := objcall(OBJ_NOT, vp, NULL_VALUE, NULL_VALUE)
-		freevalue(stk(0))
-		*stk(0) = val
+		*stk(0) = objcall(OBJ_NOT, vp, NULL_VALUE, NULL_VALUE)
 		return
 	}
-	r = b2i(testvalue(vp))
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qzero, qone))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = boolValue(!testvalue(vp))
 }
 
 func oPlus(fp *Func) {
-	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	tmp.vType = V_NULL
-	tmp.vSubtype = V_NOSUBTYPE
+	vp := top()
 	switch vp.vType {
 	case V_OBJ:
-		tmp = objcall(OBJ_PLUS, vp, NULL_VALUE, NULL_VALUE)
+		*stk(0) = objcall(OBJ_PLUS, vp, NULL_VALUE, NULL_VALUE)
 	case V_LIST:
+		var tmp Value
 		addlistitems(vp.vList(), &tmp)
-	default:
-		return
+		*stk(0) = tmp
 	}
-	freevalue(stk(0))
-	*stk(0) = tmp
 }
 
 func oNegate(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		q := qneg(vp.vNum())
-		stk(0).setNum(q)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	negvalue(vp, &tmp)
-	freevalue(stk(0))
+	negvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oInvert(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	invertvalue(vp, &tmp)
-	freevalue(stk(0))
+	invertvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oScale(fp *Func) {
 	var tmp Value
-	v1 := stk(0)
-	v2 := stk(-1)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	scalevalue(v2, v1, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	v1, v2 := top2()
+	scalevalue(v1, v2, &tmp)
+	replace2(tmp)
 }
 
 func oInt(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	intvalue(vp, &tmp)
-	freevalue(stk(0))
+	intvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oFrac(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	fracvalue(vp, &tmp)
-	freevalue(stk(0))
+	fracvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oAbs(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	if v1.vType != V_NUM || v2.vType != V_NUM || !qispos(v2.vNum()) {
-		absvalue(v1, v2, &tmp)
+	v1, v2 := top2()
+	if v1.vType == V_NUM && v2.vType == V_NUM && !qisneg(v1.vNum()) && qispos(v2.vNum()) && stk(-1).vType == V_NUM {
+		// The value stays as it is, with its subtype.
 		sp--
-		freevalue(stk(0))
-		*stk(0) = tmp
 		return
 	}
-	sp--
-	if stk(0).vType == V_NUM && !qisneg(v1.vNum()) {
-		return
-	}
-	q := qqabs(v1.vNum())
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	absvalue(v1, v2, &tmp)
+	replace2(tmp)
 }
 
 func oNorm(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		q := qsquare(vp.vNum())
-		stk(0).setNum(q)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	normvalue(vp, &tmp)
-	freevalue(stk(0))
+	normvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oSquare(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		q := qsquare(vp.vNum())
-		stk(0).setNum(q)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	squarevalue(vp, &tmp)
-	freevalue(stk(0))
+	squarevalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
-func oTest(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	i := b2i(testvalue(vp))
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(tern(i != 0, qone, qzero))
-}
+func oTest(fp *Func) { *stk(0) = boolValue(testvalue(top())) }
 
+// oLinks gives the number of references to a value.  Values are not
+// reference counted, so it is 2 for a variable and 0 for other values.
 func oLinks(fp *Func) {
-	var links int
-	vp := stk(0)
-	haveaddress := vp.vType == V_ADDR
-	if haveaddress {
-		vp = vp.vAddr()
-	}
-	switch vp.vType {
+	switch top().vType {
 	case V_NUM, V_COM, V_STR:
-		// Values are not reference counted.
-		links = 1 + b2i(haveaddress)
+		*stk(0) = numValue(itoq(2 * b2i(stk(0).vType == V_ADDR)))
 	default:
-		freevalue(stk(0))
-		return
+		*stk(0) = Value{}
 	}
-	if links <= 0 {
-		mathError("Non-positive links!!!")
-	}
-	freevalue(stk(0))
-	if !haveaddress {
-		links--
-	}
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(itoq(links))
 }
 
 func oBit(fp *Func) {
-	var r int
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
+	sp--
 	if v2.vType != V_NUM || qisfrac(v2.vNum()) {
-		sp--
-		freevalue(stk(0))
 		*stk(0) = errorValue(E_BIT_1)
 		return
 	}
 	if zge31b(v2.vNum().num) {
-		sp--
-		freevalue(stk(0))
 		*stk(0) = errorValue(E_BIT_2)
 		return
 	}
 	index := qtoi(v2.vNum())
 	switch v1.vType {
 	case V_NUM:
-		r = b2i(qisset(v1.vNum(), index))
+		*stk(0) = boolValue(qisset(v1.vNum(), index))
 	case V_STR:
-		r = stringbit(v1.vStr(), index)
+		if r := stringbit(v1.vStr(), index); r >= 0 {
+			*stk(0) = numValue(itoq(r))
+		} else {
+			*stk(0) = Value{}
+		}
 	default:
-		r = 2
-	}
-	sp--
-	freevalue(stk(0))
-	if r > 1 {
 		*stk(0) = errorValue(E_BIT_1)
-	} else if r < 0 {
-		stk(0).vType = V_NULL
-	} else {
-		stk(0).vType = V_NUM
-		stk(0).setNum(itoq(r))
 	}
-	stk(0).vSubtype = V_NOSUBTYPE
 }
 
 func oHighbit(fp *Func) {
-	var index int
-	var u uint32
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
+	index := -1
 	switch vp.vType {
 	case V_NUM:
-		if qiszero(vp.vNum()) {
-			index = -1
-			break
+		q := vp.vNum()
+		if qisfrac(q) {
+			*stk(0) = errorValue(E_HIGHBIT_2)
+			return
 		}
-		if qisfrac(vp.vNum()) {
-			index = -2
-			break
+		if !qiszero(q) {
+			index = zhighbit(q.num)
 		}
-		index = zhighbit(vp.vNum().num)
 	case V_STR:
 		index = stringhighbit(vp.vStr())
 	case V_OCTET:
-		u = uint32(vp.vOctet().get())
-		for index = -1; u != 0; u, index = u>>1, index+1 {
-		}
+		index = bits.Len8(vp.vOctet().get()) - 1
 	default:
-		index = -3
-	}
-	freevalue(stk(0))
-	switch index {
-	case -3:
 		*stk(0) = errorValue(E_HIGHBIT_1)
 		return
-	case -2:
-		*stk(0) = errorValue(E_HIGHBIT_2)
-		return
-	default:
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setNum(itoq(index))
 	}
+	*stk(0) = numValue(itoq(index))
 }
 
 func oLowbit(fp *Func) {
-	var index int
-	var u uint32
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
+	index := -1
 	switch vp.vType {
 	case V_NUM:
-		if qiszero(vp.vNum()) {
-			index = -1
-			break
+		q := vp.vNum()
+		if qisfrac(q) {
+			*stk(0) = errorValue(E_LOWBIT_2)
+			return
 		}
-		if qisfrac(vp.vNum()) {
-			index = -2
-			break
+		if !qiszero(q) {
+			index = zlowbit(q.num)
 		}
-		index = zlowbit(vp.vNum().num)
 	case V_STR:
 		index = stringlowbit(vp.vStr())
 	case V_OCTET:
-		u = uint32(vp.vOctet().get())
-		index = -1
-		if u != 0 {
-			for {
-				index++
-				u >>= 1
-				if !(u&1 == 0) {
-					break
-				}
-			}
+		// Like C, this gives the lowest bit above bit 0, less one.  C does
+		// not terminate for the octet 1.
+		if u := vp.vOctet().get(); u == 1 {
+			index = 0
+		} else if u != 0 {
+			index = bits.TrailingZeros8(u >> 1)
 		}
 	default:
-		index = -3
-	}
-	freevalue(stk(0))
-	switch index {
-	case -3:
 		*stk(0) = errorValue(E_LOWBIT_1)
 		return
-	case -2:
-		*stk(0) = errorValue(E_LOWBIT_2)
-		return
-	default:
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setNum(itoq(index))
 	}
+	*stk(0) = numValue(itoq(index))
 }
 
 func oContent(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	contentvalue(vp, &tmp)
-	freevalue(stk(0))
+	contentvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oHashop(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	hashopvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oBackslash(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	backslashvalue(vp, &tmp)
-	freevalue(stk(0))
+	backslashvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oSetminus(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	setminusvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oIstype(fp *Func) {
-	var r int
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
+	v1, v2 := top2()
+	same := v1.vType == v2.vType
+	if same && v1.vType == V_OBJ {
+		same = v1.vObj().oActions == v2.vObj().oActions
 	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	if v1.vType != V_OBJ || v2.vType != V_OBJ {
-		r = b2i(v1.vType == v2.vType)
-	} else {
-		r = b2i(v1.vObj().oActions == v2.vObj().oActions)
-	}
-	sp--
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	replace2(boolValue(same))
 }
 
 func oIsint(fp *Func) {
-	var q *Number
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = stk(0).vAddr()
-	}
-	if vp.vType != V_NUM {
-		freevalue(stk(0))
-		stk(0).setNum(qzero)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	if qisint(vp.vNum()) {
-		q = qone
-	} else {
-		q = qzero
-	}
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	vp := top()
+	*stk(0) = boolValue(vp.vType == V_NUM && qisint(vp.vNum()))
 }
 
 func oIsnum(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	switch vp.vType {
-	case V_NUM:
-	case V_COM:
-	default:
-		freevalue(stk(0))
-		stk(0).setNum(qzero)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	stk(0).setNum(qone)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	vp := top()
+	*stk(0) = boolValue(vp.vType == V_NUM || vp.vType == V_COM)
 }
 
-func oIsmat(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType != V_MAT {
-		freevalue(stk(0))
-		stk(0).setNum(qzero)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(qone)
-}
+func oIsmat(fp *Func) { *stk(0) = boolValue(top().vType == V_MAT) }
 
-func oIslist(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_LIST)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIslist(fp *Func) { *stk(0) = boolValue(top().vType == V_LIST) }
 
-func oIsobj(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_OBJ)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsobj(fp *Func) { *stk(0) = boolValue(top().vType == V_OBJ) }
 
-func oIsstr(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_STR)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsstr(fp *Func) { *stk(0) = boolValue(top().vType == V_STR) }
 
-func oIsfile(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_FILE)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsfile(fp *Func) { *stk(0) = boolValue(top().vType == V_FILE) }
 
-func oIsrand(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_RAND)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsrand(fp *Func) { *stk(0) = boolValue(top().vType == V_RAND) }
 
-func oIsrandom(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_RANDOM)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsrandom(fp *Func) { *stk(0) = boolValue(top().vType == V_RANDOM) }
 
-func oIsconfig(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_CONFIG)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsconfig(fp *Func) { *stk(0) = boolValue(top().vType == V_CONFIG) }
 
 func oIshash(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_HASH)
-	if r != 0 {
+	r := 0
+	if vp := top(); vp.vType == V_HASH {
 		r = vp.vHash().hashtype
 	}
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(itoq(r))
 }
 
-func oIsassoc(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_ASSOC)
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsassoc(fp *Func) { *stk(0) = boolValue(top().vType == V_ASSOC) }
 
 func oIsblock(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
 	r := 0
-	if vp.vType == V_NBLOCK {
-		r = 2
-	} else if vp.vType == V_BLOCK {
+	switch top().vType {
+	case V_BLOCK:
 		r = 1
+	case V_NBLOCK:
+		r = 2
 	}
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(itoq(r))
 }
 
-func oIsoctet(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := b2i(vp.vType == V_OCTET)
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsoctet(fp *Func) { *stk(0) = boolValue(top().vType == V_OCTET) }
 
 func oIsptr(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
 	r := 0
-	switch vp.vType {
+	switch top().vType {
 	case V_OPTR:
 		r = 1
 	case V_VPTR:
@@ -1512,207 +856,93 @@ func oIsptr(fp *Func) {
 	case V_NPTR:
 		r = 4
 	}
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(itoq(r))
 }
 
 func oIsdefined(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_STR {
 		mathError("Non-string argument for isdefined")
 	}
+	name := vp.vStr().text()
 	r := 0
-	index := getbuiltinfunc(vp.vStr().text())
-	if index >= 0 {
+	if getbuiltinfunc(name) >= 0 {
 		r = 1
-	} else {
-		index = getuserfunc(vp.vStr().text())
-		if index >= 0 {
-			r = 2
-		}
+	} else if getuserfunc(name) >= 0 {
+		r = 2
 	}
-	freevalue(stk(0))
-	stk(0).setNum(itoq(r))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(itoq(r))
 }
 
 func oIsobjtype(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_STR {
 		mathError("Non-string argument for isobjtype")
 	}
-	index := checkobject(vp.vStr().text())
-	freevalue(stk(0))
-	stk(0).setNum(itoq(b2i(index >= 0)))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = boolValue(checkobject(vp.vStr().text()) >= 0)
 }
 
 func oIssimple(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	r := 0
-	switch vp.vType {
+	switch top().vType {
 	case V_NULL, V_NUM, V_COM, V_STR:
-		r = 1
+		*stk(0) = boolValue(true)
+	default:
+		*stk(0) = boolValue(false)
 	}
-	freevalue(stk(0))
-	stk(0).setNum(tern(r != 0, qone, qzero))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
 }
 
 func oIsodd(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM && qisodd(vp.vNum()) {
-		stk(0).setNum(qone)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	freevalue(stk(0))
-	stk(0).setNum(qzero)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	vp := top()
+	*stk(0) = boolValue(vp.vType == V_NUM && qisodd(vp.vNum()))
 }
 
 func oIseven(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM && qiseven(vp.vNum()) {
-		stk(0).setNum(qone)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	freevalue(stk(0))
-	stk(0).setNum(qzero)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	vp := top()
+	*stk(0) = boolValue(vp.vType == V_NUM && qiseven(vp.vNum()))
 }
 
-func oIsreal(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		stk(0).setNum(qone)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	freevalue(stk(0))
-	stk(0).setNum(qzero)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsreal(fp *Func) { *stk(0) = boolValue(top().vType == V_NUM) }
 
-func oIsnull(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType != V_NULL {
-		freevalue(stk(0))
-		stk(0).setNum(qzero)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	freevalue(stk(0))
-	stk(0).setNum(qone)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-}
+func oIsnull(fp *Func) { *stk(0) = boolValue(top().vType == V_NULL) }
 
 func oRe(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
+	vp := top()
+	switch vp.vType {
+	case V_NUM:
+		// A number on the stack keeps its subtype.
 		if stk(0).vType == V_ADDR {
-			stk(0).setNum(vp.vNum())
-			stk(0).vType = V_NUM
-			stk(0).vSubtype = V_NOSUBTYPE
+			*stk(0) = numValue(vp.vNum())
 		}
-		return
-	}
-	if vp.vType != V_COM {
+	case V_COM:
+		*stk(0) = numValue(vp.vCom().real)
+	default:
 		mathError("Taking real part of non-number")
 	}
-	q := vp.vCom().real
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
 }
 
 func oIm(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		stk(0).setNum(qzero)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		return
-	}
-	if vp.vType != V_COM {
+	vp := top()
+	switch vp.vType {
+	case V_NUM:
+		*stk(0) = numValue(qzero)
+	case V_COM:
+		*stk(0) = numValue(vp.vCom().imag)
+	default:
 		mathError("Taking imaginary part of non-number")
 	}
-	q := vp.vCom().imag
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
 }
 
 func oConjugate(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		if stk(0).vType == V_ADDR {
-			stk(0).setNum(vp.vNum())
-			stk(0).vType = V_NUM
-			stk(0).vSubtype = V_NOSUBTYPE
-		}
+	if stk(0).vType == V_NUM {
 		return
 	}
-	conjvalue(vp, &tmp)
-	freevalue(stk(0))
+	conjvalue(top(), &tmp)
 	*stk(0) = tmp
 }
 
 func oFiaddr(fp *Func) {
-	var m *Matrix
-	var lp *List
-	var ap *Assoc
-	vp := stk(0)
-	var res *Value
-	res = nil
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_NUM || qisfrac(vp.vNum()) {
 		mathError("Fast indexing by non-integer")
 	}
@@ -1721,11 +951,11 @@ func oFiaddr(fp *Func) {
 		mathError("Index out of range for fast indexing")
 	}
 	sp--
-	vp = stk(0)
-	if vp.vType != V_ADDR {
+	if stk(0).vType != V_ADDR {
 		mathError("Non-pointer for fast indexing")
 	}
-	vp = vp.vAddr()
+	vp = stk(0).vAddr()
+	var res *Value
 	switch vp.vType {
 	case V_OBJ:
 		if index >= vp.vObj().oActions.oaCount {
@@ -1733,20 +963,17 @@ func oFiaddr(fp *Func) {
 		}
 		res = &vp.vObj().oTable[index]
 	case V_MAT:
-		m = vp.vMat()
-		if index >= m.mSize {
+		if index >= vp.vMat().mSize {
 			mathError("Index out of bounds for matrix")
 		}
-		res = &m.mTable[index]
+		res = &vp.vMat().mTable[index]
 	case V_LIST:
-		lp = vp.vList()
-		res = listfindex(lp, index)
+		res = listfindex(vp.vList(), index)
 		if res == nil {
 			mathError("Index out of bounds for list")
 		}
 	case V_ASSOC:
-		ap = vp.vAssoc()
-		res = assocfindex(ap, index)
+		res = assocfindex(vp.vAssoc(), index)
 		if res == nil {
 			mathError("Index out of bounds for association")
 		}
@@ -1763,134 +990,66 @@ func oFivalue(fp *Func) {
 
 func oSgn(fp *Func) {
 	var tmp Value
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType == V_NUM {
-		q := qsign(vp.vNum())
-		stk(0).setNum(q)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
+		*stk(0) = numValue(qsign(vp.vNum()))
 		return
 	}
 	sgnvalue(vp, &tmp)
-	freevalue(stk(0))
 	*stk(0) = tmp
 }
 
 func oNumerator(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_NUM {
 		mathError("Numerator of non-number")
 	}
 	if stk(0).vType == V_NUM && qisint(vp.vNum()) {
 		return
 	}
-	q := qnum(vp.vNum())
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(qnum(vp.vNum()))
 }
 
 func oDenominator(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_NUM {
 		mathError("Denominator of non-number")
 	}
-	q := qden(vp.vNum())
-	stk(0).setNum(q)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	*stk(0) = numValue(qden(vp.vNum()))
 }
 
-func oDuplicate(fp *Func) {
-	vp := stk(0)
-	sp++
-	*stk(0) = *vp
-}
+func oDuplicate(fp *Func) { push(*stk(0)) }
 
 func oDupvalue(fp *Func) {
-	if stk(0).vType == V_ADDR {
-		copyvalue(stk(0).vAddr(), stk(1))
-	} else {
-		copyvalue(stk(0), stk(1))
-	}
+	copyvalue(top(), stk(1))
 	sp++
 }
 
-func oPop(fp *Func) {
-	sp--
-}
+func oPop(fp *Func) { sp-- }
 
-func oReturn(fp *Func) {
-
-}
+func oReturn(fp *Func) {}
 
 func oJumpz(fp *Func, dojump *bool) {
-	var i int
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		i = b2i(!qiszero(vp.vNum()))
-	} else {
-		i = b2i(testvalue(vp))
-		freevalue(stk(0))
-	}
+	*dojump = !testvalue(top())
 	sp--
-	if i == 0 {
-		*dojump = true
-	}
 }
 
 func oJumpnz(fp *Func, dojump *bool) {
-	var i int
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		i = b2i(!qiszero(vp.vNum()))
-	} else {
-		i = b2i(testvalue(vp))
-		freevalue(stk(0))
-	}
+	*dojump = testvalue(top())
 	sp--
-	if i != 0 {
-		*dojump = true
-	}
 }
 
-// oJumpnn: jumpnn invokes a jump if top value points to a null value
+// oJumpnn pops the top value and jumps if it points to a value that is not
+// null.
 func oJumpnn(fp *Func, dojump *bool) {
-	if stk(0).vAddr().vType != 0 {
+	if stk(0).vAddr().vType != V_NULL {
 		*dojump = true
 		sp--
 	}
 }
 
 func oCondorjump(fp *Func, dojump *bool) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		if !qiszero(vp.vNum()) {
-			*dojump = true
-			return
-		}
-		sp--
-		return
-	}
-	if testvalue(vp) {
+	if testvalue(top()) {
 		*dojump = true
 	} else {
 		sp--
@@ -1898,49 +1057,25 @@ func oCondorjump(fp *Func, dojump *bool) {
 }
 
 func oCondandjump(fp *Func, dojump *bool) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType == V_NUM {
-		if qiszero(vp.vNum()) {
-			*dojump = true
-			return
-		}
-		sp--
-		return
-	}
-	if !testvalue(vp) {
+	if !testvalue(top()) {
 		*dojump = true
 	} else {
 		sp--
 	}
 }
 
-// oCasejump: Compare the top two values on the stack for equality and jump if they are
-// different, popping off the top element, leaving the first one on the stack.
-// If they are equal, pop both values and do not jump.
+// oCasejump pops the top value and jumps if it differs from the one below.
+// If they are equal it pops both and does not jump.
 func oCasejump(fp *Func, dojump *bool) {
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	r := b2i(comparevalue(v1, v2))
+	v1, v2 := top2()
+	*dojump = comparevalue(v1, v2)
 	sp--
-	if r != 0 {
-		*dojump = true
-	} else {
+	if !*dojump {
 		sp--
 	}
 }
 
-func oJump(fp *Func, dojump *bool) {
-	*dojump = true
-}
+func oJump(fp *Func, dojump *bool) { *dojump = true }
 
 func oUsercall(fp *Func, index int, argcount int) {
 	ufp := findfunc(index)
@@ -1951,12 +1086,9 @@ func oUsercall(fp *Func, index int, argcount int) {
 }
 
 func oCall(fp *Func, index int, argcount int) {
-	result := builtinfunc(index, argcount, stk(0))
-	for preDec(&argcount) >= 0 {
-		sp--
-	}
-	sp++
-	*stk(0) = result
+	result := builtinfunc(index, argcount)
+	sp -= argcount
+	push(result)
 }
 
 func oGetvalue(fp *Func) {
@@ -1967,313 +1099,192 @@ func oGetvalue(fp *Func) {
 
 func oCmp(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	relvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oEq(fp *Func) {
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	r := b2i(comparevalue(v1, v2))
-	sp--
-	freevalue(stk(0))
-	stk(0).setNum(itoq(b2i(r == 0)))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	v1, v2 := top2()
+	replace2(boolValue(!comparevalue(v1, v2)))
 }
 
 func oNe(fp *Func) {
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
+	v1, v2 := top2()
+	replace2(boolValue(comparevalue(v1, v2)))
+}
+
+// relate compares the two top values.  Numbers are ordered: sign is that of
+// their difference.  Complex numbers are not, and other values are not
+// comparable.
+func relate() (sign int, ordered, known bool) {
+	var tmp Value
+	v1, v2 := top2()
+	relvalue(v1, v2, &tmp)
+	switch tmp.vType {
+	case V_NUM:
+		return tmp.vNum().num.Sign(), true, true
+	case V_COM:
+		return 0, false, true
 	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
+	return 0, false, false
+}
+
+// replacerel replaces the two top values by the result of a relation, null if
+// they are not comparable.
+func replacerel(holds, known bool) {
+	if known {
+		replace2(boolValue(holds))
+	} else {
+		replace2(Value{})
 	}
-	r := b2i(comparevalue(v1, v2))
-	sp--
-	freevalue(stk(0))
-	stk(0).setNum(itoq(b2i(r != 0)))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
 }
 
 func oLe(fp *Func) {
-	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	relvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	if tmp.vType == V_NUM {
-		stk(0).setNum(tern(!qispos(tmp.vNum()), qone, qzero))
-	} else if tmp.vType == V_COM {
-		stk(0).setNum(qzero)
-	} else {
-		stk(0).vType = V_NULL
-	}
-	freevalue(&tmp)
+	sign, ordered, known := relate()
+	replacerel(ordered && sign <= 0, known)
 }
 
 func oGe(fp *Func) {
-	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	relvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	if tmp.vType == V_NUM {
-		stk(0).setNum(tern(!qisneg(tmp.vNum()), qone, qzero))
-	} else if tmp.vType == V_COM {
-		stk(0).setNum(qzero)
-	} else {
-		stk(0).vType = V_NULL
-	}
-	freevalue(&tmp)
+	sign, ordered, known := relate()
+	replacerel(ordered && sign >= 0, known)
 }
 
 func oLt(fp *Func) {
-	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	relvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	if tmp.vType == V_NUM {
-		stk(0).setNum(tern(qisneg(tmp.vNum()), qone, qzero))
-	} else if tmp.vType == V_COM {
-		stk(0).setNum(qzero)
-	} else {
-		stk(0).vType = V_NULL
-	}
-	freevalue(&tmp)
+	sign, ordered, known := relate()
+	replacerel(ordered && sign < 0, known)
 }
 
 func oGt(fp *Func) {
-	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	relvalue(v1, v2, &tmp)
-	sp--
-	freevalue(stk(0))
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	if tmp.vType == V_NUM {
-		stk(0).setNum(tern(qispos(tmp.vNum()), qone, qzero))
-	} else if tmp.vType == V_COM {
-		stk(0).setNum(qzero)
-	} else {
-		stk(0).vType = V_NULL
-	}
-	freevalue(&tmp)
+	sign, ordered, known := relate()
+	replacerel(ordered && sign > 0, known)
 }
 
 func oPreinc(fp *Func) {
-	var tmp Value
-	if stk(0).vType == V_OCTET {
-		if stk(0).vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
-			*stk(0) = errorValue(E_PREINC_1)
+	vp := stk(0)
+	switch vp.vType {
+	case V_OCTET:
+		if vp.vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
+			*vp = errorValue(E_PREINC_1)
 			return
 		}
-		stk(0).vOctet().set(stk(0).vOctet().get() + 1)
-		return
+		vp.vOctet().set(vp.vOctet().get() + 1)
+	case V_ADDR:
+		vp = vp.vAddr()
+		if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
+			*stk(0) = errorValue(E_PREINC_3)
+			return
+		}
+		var tmp Value
+		incvalue(vp, &tmp)
+		*vp = tmp
+	default:
+		*vp = errorValue(E_PREINC_2)
 	}
-	if stk(0).vType != V_ADDR {
-		freevalue(stk(0))
-		*stk(0) = errorValue(E_PREINC_2)
-		return
-	}
-	vp := stk(0).vAddr()
-	if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
-		*stk(0) = errorValue(E_PREINC_3)
-		return
-	}
-	incvalue(vp, &tmp)
-	freevalue(vp)
-	*vp = tmp
 }
 
 func oPredec(fp *Func) {
-	var tmp Value
-	if stk(0).vType == V_OCTET {
-		if stk(0).vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
-			*stk(0) = errorValue(E_PREDEC_1)
+	vp := stk(0)
+	switch vp.vType {
+	case V_OCTET:
+		if vp.vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
+			*vp = errorValue(E_PREDEC_1)
 			return
 		}
-		stk(0).vOctet().set(stk(0).vOctet().get() - 1)
-		return
+		vp.vOctet().set(vp.vOctet().get() - 1)
+	case V_ADDR:
+		vp = vp.vAddr()
+		if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
+			*stk(0) = errorValue(E_PREDEC_3)
+			return
+		}
+		var tmp Value
+		decvalue(vp, &tmp)
+		*vp = tmp
+	default:
+		*vp = errorValue(E_PREDEC_2)
 	}
-	if stk(0).vType != V_ADDR {
-		freevalue(stk(0))
-		*stk(0) = errorValue(E_PREDEC_2)
-		return
-	}
-	vp := stk(0).vAddr()
-	if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
-		*stk(0) = errorValue(E_PREDEC_3)
-		return
-	}
-	decvalue(vp, &tmp)
-	freevalue(vp)
-	*vp = tmp
 }
 
+// oPostinc puts the old value below the address of the incremented one.
 func oPostinc(fp *Func) {
-	var tmp Value
-	if stk(0).vType == V_OCTET {
-		if stk(0).vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
+	old := *stk(0)
+	switch old.vType {
+	case V_OCTET:
+		if old.vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
 			*stk(0) = errorValue(E_POSTINC_1)
-			sp++
-			*stk(0) = Value{}
+			push(Value{})
 			return
 		}
-		*stk(1) = *stk(0)
-		stk(0).vType = V_NUM
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setNum(itoq(int(stk(0).vOctet().get())))
+		c := old.vOctet().get()
+		*stk(0) = numValue(itoq(int(c)))
+		old.vOctet().set(c + 1)
+		push(old)
+	case V_ADDR:
+		vp := old.vAddr()
+		if vp.vSubtype&V_NONEWVALUE != 0 {
+			*stk(0) = errorValue(E_POSTINC_3)
+			push(old)
+			return
+		}
+		copyvalue(vp, stk(0))
 		sp++
-		stk(0).vOctet().set(stk(0).vOctet().get() + 1)
-		return
-	}
-	if stk(0).vType != V_ADDR {
-		*stk(1) = *stk(0)
+		var tmp Value
+		incvalue(vp, &tmp)
+		*vp = tmp
+		*stk(0) = Value{vType: V_ADDR, p: vp}
+	default:
 		*stk(0) = errorValue(E_POSTINC_2)
-		sp++
-		return
+		push(old)
 	}
-	vp := stk(0).vAddr()
-	if vp.vSubtype&V_NONEWVALUE != 0 {
-		*stk(1) = *stk(0)
-		*stk(0) = errorValue(E_POSTINC_3)
-		sp++
-		return
-	}
-	copyvalue(vp, stk(0))
-	sp++
-	incvalue(vp, &tmp)
-	freevalue(vp)
-	*vp = tmp
-	stk(0).vType = V_ADDR
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setAddr(vp)
 }
 
+// oPostdec puts the old value below the address of the decremented one.
 func oPostdec(fp *Func) {
-	var tmp Value
-	if stk(0).vType == V_OCTET {
-		if stk(0).vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
+	old := *stk(0)
+	switch old.vType {
+	case V_OCTET:
+		if old.vSubtype&(V_NONEWVALUE|V_NOCOPYTO) != 0 {
 			*stk(0) = errorValue(E_POSTDEC_1)
-			sp++
-			*stk(0) = Value{}
+			push(Value{})
 			return
 		}
-		*stk(1) = *stk(0)
-		stk(0).vType = V_NUM
-		stk(0).setNum(itoq(int(stk(0).vOctet().get())))
+		c := old.vOctet().get()
+		*stk(0) = numValue(itoq(int(c)))
+		stk(0).vSubtype = old.vSubtype
+		old.vOctet().set(c - 1)
+		push(old)
+	case V_ADDR:
+		vp := old.vAddr()
+		if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
+			*stk(0) = errorValue(E_POSTDEC_3)
+			push(old)
+			return
+		}
+		copyvalue(vp, stk(0))
 		sp++
-		stk(0).vOctet().set(stk(0).vOctet().get() - 1)
-		return
-	}
-	if stk(0).vType != V_ADDR {
-		*stk(1) = *stk(0)
+		var tmp Value
+		decvalue(vp, &tmp)
+		*vp = tmp
+		*stk(0) = Value{vType: V_ADDR, p: vp}
+	default:
 		*stk(0) = errorValue(E_POSTDEC_2)
-		sp++
-		return
+		push(old)
 	}
-	vp := stk(0).vAddr()
-	if vp.vSubtype&(V_NONEWVALUE|V_NOASSIGNTO) != 0 {
-		*stk(1) = *stk(0)
-		*stk(0) = errorValue(E_POSTDEC_3)
-		sp++
-		return
-	}
-	copyvalue(vp, stk(0))
-	sp++
-	decvalue(vp, &tmp)
-	freevalue(vp)
-	*vp = tmp
-	stk(0).vType = V_ADDR
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setAddr(vp)
 }
 
 func oLeftshift(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	shiftvalue(v1, v2, false, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oRightshift(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	shiftvalue(v1, v2, true, &tmp)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oDebug(fp *Func, line int) {
@@ -2284,16 +1295,7 @@ func oDebug(fp *Func, line int) {
 }
 
 func oPrintresult(fp *Func) {
-	vp := stk(0)
-	if vp == nil {
-		return
-	}
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp == nil {
-		return
-	}
+	vp := top()
 	if vp.vType != V_NULL {
 		if conf.tabOk {
 			mathChr('\t')
@@ -2306,11 +1308,7 @@ func oPrintresult(fp *Func) {
 }
 
 func oPrint(fp *Func, flags int) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	printvalue(vp, flags)
+	printvalue(top(), flags)
 	sp--
 	if conf.traceflags&TRACE_OPCODES != 0 {
 		printf("\n")
@@ -2331,78 +1329,46 @@ func oPrintspace(fp *Func) {
 }
 
 func oPrintstring(fp *Func, index int) {
-	s := findstring(index)
-	var cp string
-	cp = s.text()
-	mathStr(cp)
+	mathStr(findstring(index).text())
 	if conf.traceflags&TRACE_OPCODES != 0 {
 		printf("\n")
 	}
 	mathFlush()
 }
 
-func oZero(fp *Func) {
-	sp++
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(qzero)
-}
+func oZero(fp *Func) { push(numValue(qzero)) }
 
-func oOne(fp *Func) {
-	sp++
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(qone)
-}
+func oOne(fp *Func) { push(numValue(qone)) }
 
 func oSave(fp *Func) {
 	if saveval || len(fp.fName) > 1 && fp.fName[1] == '*' {
-		vp := stk(0)
-		if vp.vType == V_ADDR {
-			vp = vp.vAddr()
-		}
-		freevalue(&fp.fSavedvalue)
-		copyvalue(vp, &fp.fSavedvalue)
+		copyvalue(top(), &fp.fSavedvalue)
 	}
 }
 
-func oOldvalue(fp *Func) {
-	sp++
-	stk(0).vType = V_ADDR
-	stk(0).setAddr(&oldvalue)
-}
+func oOldvalue(fp *Func) { push(Value{vType: V_ADDR, p: &oldvalue}) }
 
 func oSetsaveval(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	saveval = testvalue(vp)
-	freevalue(stk(0))
+	saveval = testvalue(top())
+	*stk(0) = Value{}
 }
 
 func oQuit(fp *Func, index int) {
-	var cp string
-	cp = ""
-	if index >= 0 {
-		s := findstring(index)
-		cp = s.text()
-	}
-	if inputisterminal() && fp.fName == "*" {
-		if cp != "" {
-			printf("%s\n", cp)
-		}
-		histTerm()
-		initstack()
-		runState = RUN_EXIT
-		panic(jumpMain{50})
-	}
-	if cp != "" {
-		printf("%s\n", cp)
-	} else if conf.verboseQuit {
+	atTop := fp.fName == "*"
+	terminal := inputisterminal()
+	switch {
+	case index >= 0:
+		printf("%s\n", findstring(index).text())
+	case conf.verboseQuit && !(atTop && terminal):
 		printf("quit or abort executed\n")
 	}
-	if !inputisterminal() && fp.fName == "*" {
+	if atTop {
+		if terminal {
+			histTerm()
+			initstack()
+			runState = RUN_EXIT
+			panic(jumpMain{50})
+		}
 		closeinput()
 	}
 	goo = false
@@ -2413,85 +1379,59 @@ func oAbort(fp *Func, index int) {
 	oQuit(fp, index)
 }
 
-func oGetepsilon(fp *Func) {
-	sp++
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
-	stk(0).setNum(conf.epsilon)
-}
+func oGetepsilon(fp *Func) { push(numValue(conf.epsilon)) }
 
 func oSetepsilon(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
+	vp := top()
 	if vp.vType != V_NUM {
 		mathError("Non-numeric for epsilon")
 	}
-	newep := vp.vNum()
-	stk(0).setNum(conf.epsilon)
-	setepsilon(newep)
-	stk(0).vType = V_NUM
-	stk(0).vSubtype = V_NOSUBTYPE
+	old := conf.epsilon
+	setepsilon(vp.vNum())
+	*stk(0) = numValue(old)
+}
+
+// configname returns the type of the configuration parameter a value names.
+func configname(vp *Value) int {
+	if vp.vType != V_STR {
+		mathError("Non-string for config")
+	}
+	name := vp.vStr().text()
+	typ := configtype(name)
+	if typ < 0 {
+		mathError("Unknown config name \"%s\"", name)
+	}
+	return typ
 }
 
 func oSetconfig(fp *Func) {
 	var tmp Value
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
-	if v1.vType != V_STR {
-		mathError("Non-string for config")
-	}
-	typ := configtype(v1.vStr().text())
-	if typ < 0 {
-		mathError("Unknown config name \"%s\"", v1.vStr().text())
-	}
+	v1, v2 := top2()
+	typ := configname(v1)
 	configValue(conf, typ, &tmp)
 	setconfig(typ, v2)
-	sp--
-	freevalue(stk(0))
-	*stk(0) = tmp
+	replace2(tmp)
 }
 
 func oGetconfig(fp *Func) {
-	vp := stk(0)
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
-	}
-	if vp.vType != V_STR {
-		mathError("Non-string for config")
-	}
-	typ := configtype(vp.vStr().text())
-	if typ < 0 {
-		mathError("Unknown config name \"%s\"", vp.vStr().text())
-	}
-	freevalue(stk(0))
+	typ := configname(top())
+	*stk(0) = Value{}
 	configValue(conf, typ, stk(0))
 }
 
-// updateoldvalue: Set the 'old' value to the last value saved during the calculation.
+// updateoldvalue sets the old value to the last value saved during the
+// calculation of fp.
 func updateoldvalue(fp *Func) {
 	if fp.fSavedvalue.vType == V_NULL {
 		return
 	}
-	freevalue(&oldvalue)
 	oldvalue = fp.fSavedvalue
-	fp.fSavedvalue.vType = V_NULL
-	fp.fSavedvalue.vSubtype = V_NOSUBTYPE
+	fp.fSavedvalue = Value{}
 }
 
-// errorValue: return error as a value and store type in calc_errno
+// errorValue returns an error as a value and stores it as the last error.
 func errorValue(e int) Value {
-	var res Value
-	if -e > 0 {
-		e = 0
-	}
+	e = max(e, 0)
 	calcErrno = e
 	if e > 0 {
 		errcount++
@@ -2499,47 +1439,38 @@ func errorValue(e int) Value {
 	if errmax >= 0 && errcount > errmax {
 		mathError("Error %d caused errcount to exceed errmax", e)
 	}
-	res.vType = -e
-	res.vSubtype = V_NOSUBTYPE
-	return res
+	return Value{vType: -e}
 }
 
-// setErrno: return and set calc_errno if e is a valid errnum value
+// setErrno sets the last error to e, if that is valid, and returns the old
+// one.
 func setErrno(e int) int {
-	res := calcErrno
+	old := calcErrno
 	if isValidErrnum(e) {
 		calcErrno = e
 	}
-	return res
+	return old
 }
 
-// setErrcount: return and set errcount
+// setErrcount sets the number of errors to e, unless that is negative, and
+// returns the old one.
 func setErrcount(e int) int {
-	res := errcount
+	old := errcount
 	if e >= 0 {
 		errcount = e
 	}
-	return res
+	return old
 }
 
-// oInitfill: Fill a newly created matrix at v1 with copies of value at v2.
+// oInitfill fills a newly created matrix with copies of the top value.
 func oInitfill(fp *Func) {
-	v1 := stk(-1)
-	v2 := stk(0)
-	if v1.vType == V_ADDR {
-		v1 = v1.vAddr()
-	}
-	if v2.vType == V_ADDR {
-		v2 = v2.vAddr()
-	}
+	v1, v2 := top2()
 	if v1.vType != V_MAT {
 		mathError("Non-matrix argument for o_initfill")
 	}
-	s := v1.vMat().mSize
-	var vp []Value
-	vp = v1.vMat().mTable
-	for postDec(&s) > 0 {
-		copyvalue(v2, nextp(&vp))
+	tbl := v1.vMat().mTable
+	for i := range tbl {
+		copyvalue(v2, &tbl[i])
 	}
 	sp--
 }
@@ -2548,67 +1479,50 @@ func oShow(fp *Func, arg int) {
 	switch arg {
 	case 1:
 		showbuiltins()
-		return
 	case 2:
 		showglobals()
-		return
 	case 3:
 		showfunctions()
-		return
 	case 4:
 		showobjfuncs()
-		return
 	case 5:
 		configPrint(conf)
 		putchar('\n')
-		return
 	case 6:
 		showobjtypes()
-		return
 	case 7:
 		showfiles()
-		return
 	case 8:
 		showsizes()
-		return
 	case 9:
 		showerrors()
-		return
 	case 10:
 		showcustom()
-		return
 	case 11:
 		shownblocks()
-		return
 	case 12:
 		showconstants()
-		return
 	case 13:
 		showallglobals()
-		return
 	case 14:
 		showstatics()
-		return
 	case 15:
 		shownumbers()
-		return
 	case 16:
 		showredcdata()
-		return
 	case 17:
 		showstrings()
-		return
 	case 18:
 		showliterals()
-		return
+	default:
+		sfp := findfunc(arg - 19)
+		if sfp == nil {
+			printf("Function not defined\n")
+			return
+		}
+		dumpnames = false
+		dumpfunc(sfp)
 	}
-	sfp := findfunc(arg - 19)
-	if sfp == nil {
-		printf("Function not defined\n")
-		return
-	}
-	dumpnames = false
-	dumpfunc(sfp)
 }
 
 // showsizes prints the sizes of the C data types of calc on a 64-bit
@@ -2653,6 +1567,9 @@ func calculate(fp *Func, argcount int) {
 	goo = true
 	calcDepth++
 	origargcount := argcount
+	if sp+fp.fParamcount-argcount > MAXSTACK-3 {
+		mathError("Evaluation stack depth exceeded")
+	}
 	for argcount < fp.fParamcount {
 		push(Value{})
 		argcount++
@@ -2825,10 +1742,10 @@ func dumpop(fp *Func, pc int) int {
 
 func calclevel() int { return calcDepth - 1 }
 
-// opcodeInfo describes an opcode: how to call its function and its name.
+// opcodeInfo describes an opcode: its name, its kind, and its function in the
+// field for that kind.
 type opcodeInfo struct {
 	typ   int
-	fn    any
 	name  string
 	fnNul func(*Func)
 	fnOne func(*Func, int)
@@ -2855,167 +1772,146 @@ const (
 	OPSTI            // static initialization
 )
 
-var opcodes []opcodeInfo
+var opcodes [MAX_OPCODE + 1]opcodeInfo
 
+// The table refers to functions that use the table, so it cannot be
+// initialized in its declaration.
 func init() {
-	opcodes = []opcodeInfo{
-		opc(OPNUL, oNop, "NOP"),
-		opc(OPLOC, oLocaladdr, "LOCALADDR"),
-		opc(OPGLB, oGlobaladdr, "GLOBALADDR"),
-		opc(OPPAR, oParamaddr, "PARAMADDR"),
-		opc(OPLOC, oLocalvalue, "LOCALVALUE"),
-		opc(OPGLB, oGlobalvalue, "GLOBALVALUE"),
-		opc(OPPAR, oParamvalue, "PARAMVALUE"),
-		opc(OPONE, oNumber, "NUMBER"),
-		opc(OPTWO, oIndexaddr, "INDEXADDR"),
-		opc(OPNUL, oPrintresult, "PRINTRESULT"),
-		opc(OPNUL, oAssign, "ASSIGN"),
-		opc(OPNUL, oAdd, "ADD"),
-		opc(OPNUL, oSub, "SUB"),
-		opc(OPNUL, oMul, "MUL"),
-		opc(OPNUL, oDiv, "DIV"),
-		opc(OPNUL, oMod, "MOD"),
-		opc(OPNUL, oSave, "SAVE"),
-		opc(OPNUL, oNegate, "NEGATE"),
-		opc(OPNUL, oInvert, "INVERT"),
-		opc(OPNUL, oInt, "INT"),
-		opc(OPNUL, oFrac, "FRAC"),
-		opc(OPNUL, oNumerator, "NUMERATOR"),
-		opc(OPNUL, oDenominator, "DENOMINATOR"),
-		opc(OPNUL, oDuplicate, "DUPLICATE"),
-		opc(OPNUL, oPop, "POP"),
-		opc(OPRET, oReturn, "RETURN"),
-		opc(OPJMP, oJumpz, "JUMPZ"),
-		opc(OPJMP, oJumpnz, "JUMPNZ"),
-		opc(OPJMP, oJump, "JUMP"),
-		opc(OPTWO, oUsercall, "USERCALL"),
-		opc(OPNUL, oGetvalue, "GETVALUE"),
-		opc(OPNUL, oEq, "EQ"),
-		opc(OPNUL, oNe, "NE"),
-		opc(OPNUL, oLe, "LE"),
-		opc(OPNUL, oGe, "GE"),
-		opc(OPNUL, oLt, "LT"),
-		opc(OPNUL, oGt, "GT"),
-		opc(OPNUL, oPreinc, "PREINC"),
-		opc(OPNUL, oPredec, "PREDEC"),
-		opc(OPNUL, oPostinc, "POSTINC"),
-		opc(OPNUL, oPostdec, "POSTDEC"),
-		opc(OPONE, oDebug, "DEBUG"),
-		opc(OPONE, oPrint, "PRINT"),
-		opc(OPNUL, oAssignpop, "ASSIGNPOP"),
-		opc(OPNUL, oZero, "ZERO"),
-		opc(OPNUL, oOne, "ONE"),
-		opc(OPNUL, oPrinteol, "PRINTEOL"),
-		opc(OPNUL, oPrintspace, "PRINTSPACE"),
-		opc(OPONE, oPrintstring, "PRINTSTR"),
-		opc(OPNUL, oDupvalue, "DUPVALUE"),
-		opc(OPNUL, oOldvalue, "OLDVALUE"),
-		opc(OPNUL, oQuo, "QUO"),
-		opc(OPNUL, oPower, "POWER"),
-		opc(OPONE, oQuit, "QUIT"),
-		opc(OPTWO, oCall, "CALL"),
-		opc(OPNUL, oGetepsilon, "GETEPSILON"),
-		opc(OPNUL, oAnd, "AND"),
-		opc(OPNUL, oOr, "OR"),
-		opc(OPNUL, oNot, "NOT"),
-		opc(OPNUL, oAbs, "ABS"),
-		opc(OPNUL, oSgn, "SGN"),
-		opc(OPNUL, oIsint, "ISINT"),
-		opc(OPJMP, oCondorjump, "CONDORJUMP"),
-		opc(OPJMP, oCondandjump, "CONDANDJUMP"),
-		opc(OPNUL, oSquare, "SQUARE"),
-		opc(OPONE, oString, "STRING"),
-		opc(OPNUL, oIsnum, "ISNUM"),
-		opc(OPNUL, oUndef, "UNDEF"),
-		opc(OPNUL, oIsnull, "ISNULL"),
-		opc(OPARG, oArgvalue, "ARGVALUE"),
-		opc(OPONE, oMatcreate, "MATCREATE"),
-		opc(OPNUL, oIsmat, "ISMAT"),
-		opc(OPNUL, oIsstr, "ISSTR"),
-		opc(OPNUL, oGetconfig, "GETCONFIG"),
-		opc(OPNUL, oLeftshift, "LEFTSHIFT"),
-		opc(OPNUL, oRightshift, "RIGHTSHIFT"),
-		opc(OPJMP, oCasejump, "CASEJUMP"),
-		opc(OPNUL, oIsodd, "ISODD"),
-		opc(OPNUL, oIseven, "ISEVEN"),
-		opc(OPNUL, oFiaddr, "FIADDR"),
-		opc(OPNUL, oFivalue, "FIVALUE"),
-		opc(OPNUL, oIsreal, "ISREAL"),
-		opc(OPONE, oImaginary, "IMAGINARY"),
-		opc(OPNUL, oRe, "RE"),
-		opc(OPNUL, oIm, "IM"),
-		opc(OPNUL, oConjugate, "CONJUGATE"),
-		opc(OPONE, oObjcreate, "OBJCREATE"),
-		opc(OPNUL, oIsobj, "ISOBJ"),
-		opc(OPNUL, oNorm, "NORM"),
-		opc(OPONE, oElemaddr, "ELEMADDR"),
-		opc(OPONE, oElemvalue, "ELEMVALUE"),
-		opc(OPNUL, oIstype, "ISTYPE"),
-		opc(OPNUL, oScale, "SCALE"),
-		opc(OPNUL, oIslist, "ISLIST"),
-		opc(OPNUL, oSwap, "SWAP"),
-		opc(OPNUL, oIssimple, "ISSIMPLE"),
-		opc(OPNUL, oCmp, "CMP"),
-		opc(OPNUL, oSetconfig, "SETCONFIG"),
-		opc(OPNUL, oSetepsilon, "SETEPSILON"),
-		opc(OPNUL, oIsfile, "ISFILE"),
-		opc(OPNUL, oIsassoc, "ISASSOC"),
-		opc(OPSTI, oNop, "INITSTATIC"),
-		opc(OPONE, oEleminit, "ELEMINIT"),
-		opc(OPNUL, oIsconfig, "ISCONFIG"),
-		opc(OPNUL, oIshash, "ISHASH"),
-		opc(OPNUL, oIsrand, "ISRAND"),
-		opc(OPNUL, oIsrandom, "ISRANDOM"),
-		opc(OPONE, oShow, "SHOW"),
-		opc(OPNUL, oInitfill, "INITFILL"),
-		opc(OPNUL, oAssignback, "ASSIGNBACK"),
-		opc(OPNUL, oTest, "TEST"),
-		opc(OPNUL, oIsdefined, "ISDEFINED"),
-		opc(OPNUL, oIsobjtype, "ISOBJTYPE"),
-		opc(OPNUL, oIsblock, "ISBLK"),
-		opc(OPNUL, oPtr, "PTR"),
-		opc(OPNUL, oDeref, "DEREF"),
-		opc(OPNUL, oIsoctet, "ISOCTET"),
-		opc(OPNUL, oIsptr, "ISPTR"),
-		opc(OPNUL, oSetsaveval, "SAVEVAL"),
-		opc(OPNUL, oLinks, "LINKS"),
-		opc(OPNUL, oBit, "BIT"),
-		opc(OPNUL, oComp, "COMP"),
-		opc(OPNUL, oXor, "XOR"),
-		opc(OPNUL, oHighbit, "HIGHBIT"),
-		opc(OPNUL, oLowbit, "LOWBIT"),
-		opc(OPNUL, oContent, "CONTENT"),
-		opc(OPNUL, oHashop, "HASHOP"),
-		opc(OPNUL, oBackslash, "BACKSLASH"),
-		opc(OPNUL, oSetminus, "SETMINUS"),
-		opc(OPNUL, oPlus, "PLUS"),
-		opc(OPJMP, oJumpnn, "JUMPNN"),
-		opc(OPONE, oAbort, "ABORT"),
-	}
-	for i := range opcodes {
-		op := &opcodes[i]
-		switch f := op.fn.(type) {
-		case func(*Func):
-			op.fnNul = f
-		case func(*Func, int):
-			op.fnOne = f
-		case func(*Func, int, int):
-			op.fnTwo = f
-		case func(*Func, *bool):
-			op.fnJmp = f
-		case func(*Func, *Global):
-			op.fnGlb = f
-		case func(*Func, []Value, int):
-			op.fnLoc = f
-		case func(*Func, int, []Value, int):
-			op.fnPar = f
-		case func(*Func, int, []Value):
-			op.fnArg = f
-		}
+	opcodes = [...]opcodeInfo{
+		{typ: OPNUL, name: "NOP", fnNul: oNop},
+		{typ: OPLOC, name: "LOCALADDR", fnLoc: oLocaladdr},
+		{typ: OPGLB, name: "GLOBALADDR", fnGlb: oGlobaladdr},
+		{typ: OPPAR, name: "PARAMADDR", fnPar: oParamaddr},
+		{typ: OPLOC, name: "LOCALVALUE", fnLoc: oLocalvalue},
+		{typ: OPGLB, name: "GLOBALVALUE", fnGlb: oGlobalvalue},
+		{typ: OPPAR, name: "PARAMVALUE", fnPar: oParamvalue},
+		{typ: OPONE, name: "NUMBER", fnOne: oNumber},
+		{typ: OPTWO, name: "INDEXADDR", fnTwo: oIndexaddr},
+		{typ: OPNUL, name: "PRINTRESULT", fnNul: oPrintresult},
+		{typ: OPNUL, name: "ASSIGN", fnNul: oAssign},
+		{typ: OPNUL, name: "ADD", fnNul: oAdd},
+		{typ: OPNUL, name: "SUB", fnNul: oSub},
+		{typ: OPNUL, name: "MUL", fnNul: oMul},
+		{typ: OPNUL, name: "DIV", fnNul: oDiv},
+		{typ: OPNUL, name: "MOD", fnNul: oMod},
+		{typ: OPNUL, name: "SAVE", fnNul: oSave},
+		{typ: OPNUL, name: "NEGATE", fnNul: oNegate},
+		{typ: OPNUL, name: "INVERT", fnNul: oInvert},
+		{typ: OPNUL, name: "INT", fnNul: oInt},
+		{typ: OPNUL, name: "FRAC", fnNul: oFrac},
+		{typ: OPNUL, name: "NUMERATOR", fnNul: oNumerator},
+		{typ: OPNUL, name: "DENOMINATOR", fnNul: oDenominator},
+		{typ: OPNUL, name: "DUPLICATE", fnNul: oDuplicate},
+		{typ: OPNUL, name: "POP", fnNul: oPop},
+		{typ: OPRET, name: "RETURN", fnNul: oReturn},
+		{typ: OPJMP, name: "JUMPZ", fnJmp: oJumpz},
+		{typ: OPJMP, name: "JUMPNZ", fnJmp: oJumpnz},
+		{typ: OPJMP, name: "JUMP", fnJmp: oJump},
+		{typ: OPTWO, name: "USERCALL", fnTwo: oUsercall},
+		{typ: OPNUL, name: "GETVALUE", fnNul: oGetvalue},
+		{typ: OPNUL, name: "EQ", fnNul: oEq},
+		{typ: OPNUL, name: "NE", fnNul: oNe},
+		{typ: OPNUL, name: "LE", fnNul: oLe},
+		{typ: OPNUL, name: "GE", fnNul: oGe},
+		{typ: OPNUL, name: "LT", fnNul: oLt},
+		{typ: OPNUL, name: "GT", fnNul: oGt},
+		{typ: OPNUL, name: "PREINC", fnNul: oPreinc},
+		{typ: OPNUL, name: "PREDEC", fnNul: oPredec},
+		{typ: OPNUL, name: "POSTINC", fnNul: oPostinc},
+		{typ: OPNUL, name: "POSTDEC", fnNul: oPostdec},
+		{typ: OPONE, name: "DEBUG", fnOne: oDebug},
+		{typ: OPONE, name: "PRINT", fnOne: oPrint},
+		{typ: OPNUL, name: "ASSIGNPOP", fnNul: oAssignpop},
+		{typ: OPNUL, name: "ZERO", fnNul: oZero},
+		{typ: OPNUL, name: "ONE", fnNul: oOne},
+		{typ: OPNUL, name: "PRINTEOL", fnNul: oPrinteol},
+		{typ: OPNUL, name: "PRINTSPACE", fnNul: oPrintspace},
+		{typ: OPONE, name: "PRINTSTR", fnOne: oPrintstring},
+		{typ: OPNUL, name: "DUPVALUE", fnNul: oDupvalue},
+		{typ: OPNUL, name: "OLDVALUE", fnNul: oOldvalue},
+		{typ: OPNUL, name: "QUO", fnNul: oQuo},
+		{typ: OPNUL, name: "POWER", fnNul: oPower},
+		{typ: OPONE, name: "QUIT", fnOne: oQuit},
+		{typ: OPTWO, name: "CALL", fnTwo: oCall},
+		{typ: OPNUL, name: "GETEPSILON", fnNul: oGetepsilon},
+		{typ: OPNUL, name: "AND", fnNul: oAnd},
+		{typ: OPNUL, name: "OR", fnNul: oOr},
+		{typ: OPNUL, name: "NOT", fnNul: oNot},
+		{typ: OPNUL, name: "ABS", fnNul: oAbs},
+		{typ: OPNUL, name: "SGN", fnNul: oSgn},
+		{typ: OPNUL, name: "ISINT", fnNul: oIsint},
+		{typ: OPJMP, name: "CONDORJUMP", fnJmp: oCondorjump},
+		{typ: OPJMP, name: "CONDANDJUMP", fnJmp: oCondandjump},
+		{typ: OPNUL, name: "SQUARE", fnNul: oSquare},
+		{typ: OPONE, name: "STRING", fnOne: oString},
+		{typ: OPNUL, name: "ISNUM", fnNul: oIsnum},
+		{typ: OPNUL, name: "UNDEF", fnNul: oUndef},
+		{typ: OPNUL, name: "ISNULL", fnNul: oIsnull},
+		{typ: OPARG, name: "ARGVALUE", fnArg: oArgvalue},
+		{typ: OPONE, name: "MATCREATE", fnOne: oMatcreate},
+		{typ: OPNUL, name: "ISMAT", fnNul: oIsmat},
+		{typ: OPNUL, name: "ISSTR", fnNul: oIsstr},
+		{typ: OPNUL, name: "GETCONFIG", fnNul: oGetconfig},
+		{typ: OPNUL, name: "LEFTSHIFT", fnNul: oLeftshift},
+		{typ: OPNUL, name: "RIGHTSHIFT", fnNul: oRightshift},
+		{typ: OPJMP, name: "CASEJUMP", fnJmp: oCasejump},
+		{typ: OPNUL, name: "ISODD", fnNul: oIsodd},
+		{typ: OPNUL, name: "ISEVEN", fnNul: oIseven},
+		{typ: OPNUL, name: "FIADDR", fnNul: oFiaddr},
+		{typ: OPNUL, name: "FIVALUE", fnNul: oFivalue},
+		{typ: OPNUL, name: "ISREAL", fnNul: oIsreal},
+		{typ: OPONE, name: "IMAGINARY", fnOne: oImaginary},
+		{typ: OPNUL, name: "RE", fnNul: oRe},
+		{typ: OPNUL, name: "IM", fnNul: oIm},
+		{typ: OPNUL, name: "CONJUGATE", fnNul: oConjugate},
+		{typ: OPONE, name: "OBJCREATE", fnOne: oObjcreate},
+		{typ: OPNUL, name: "ISOBJ", fnNul: oIsobj},
+		{typ: OPNUL, name: "NORM", fnNul: oNorm},
+		{typ: OPONE, name: "ELEMADDR", fnOne: oElemaddr},
+		{typ: OPONE, name: "ELEMVALUE", fnOne: oElemvalue},
+		{typ: OPNUL, name: "ISTYPE", fnNul: oIstype},
+		{typ: OPNUL, name: "SCALE", fnNul: oScale},
+		{typ: OPNUL, name: "ISLIST", fnNul: oIslist},
+		{typ: OPNUL, name: "SWAP", fnNul: oSwap},
+		{typ: OPNUL, name: "ISSIMPLE", fnNul: oIssimple},
+		{typ: OPNUL, name: "CMP", fnNul: oCmp},
+		{typ: OPNUL, name: "SETCONFIG", fnNul: oSetconfig},
+		{typ: OPNUL, name: "SETEPSILON", fnNul: oSetepsilon},
+		{typ: OPNUL, name: "ISFILE", fnNul: oIsfile},
+		{typ: OPNUL, name: "ISASSOC", fnNul: oIsassoc},
+		{typ: OPSTI, name: "INITSTATIC", fnNul: oNop},
+		{typ: OPONE, name: "ELEMINIT", fnOne: oEleminit},
+		{typ: OPNUL, name: "ISCONFIG", fnNul: oIsconfig},
+		{typ: OPNUL, name: "ISHASH", fnNul: oIshash},
+		{typ: OPNUL, name: "ISRAND", fnNul: oIsrand},
+		{typ: OPNUL, name: "ISRANDOM", fnNul: oIsrandom},
+		{typ: OPONE, name: "SHOW", fnOne: oShow},
+		{typ: OPNUL, name: "INITFILL", fnNul: oInitfill},
+		{typ: OPNUL, name: "ASSIGNBACK", fnNul: oAssignback},
+		{typ: OPNUL, name: "TEST", fnNul: oTest},
+		{typ: OPNUL, name: "ISDEFINED", fnNul: oIsdefined},
+		{typ: OPNUL, name: "ISOBJTYPE", fnNul: oIsobjtype},
+		{typ: OPNUL, name: "ISBLK", fnNul: oIsblock},
+		{typ: OPNUL, name: "PTR", fnNul: oPtr},
+		{typ: OPNUL, name: "DEREF", fnNul: oDeref},
+		{typ: OPNUL, name: "ISOCTET", fnNul: oIsoctet},
+		{typ: OPNUL, name: "ISPTR", fnNul: oIsptr},
+		{typ: OPNUL, name: "SAVEVAL", fnNul: oSetsaveval},
+		{typ: OPNUL, name: "LINKS", fnNul: oLinks},
+		{typ: OPNUL, name: "BIT", fnNul: oBit},
+		{typ: OPNUL, name: "COMP", fnNul: oComp},
+		{typ: OPNUL, name: "XOR", fnNul: oXor},
+		{typ: OPNUL, name: "HIGHBIT", fnNul: oHighbit},
+		{typ: OPNUL, name: "LOWBIT", fnNul: oLowbit},
+		{typ: OPNUL, name: "CONTENT", fnNul: oContent},
+		{typ: OPNUL, name: "HASHOP", fnNul: oHashop},
+		{typ: OPNUL, name: "BACKSLASH", fnNul: oBackslash},
+		{typ: OPNUL, name: "SETMINUS", fnNul: oSetminus},
+		{typ: OPNUL, name: "PLUS", fnNul: oPlus},
+		{typ: OPJMP, name: "JUMPNN", fnJmp: oJumpnn},
+		{typ: OPONE, name: "ABORT", fnOne: oAbort},
 	}
 }
-
-func opc(typ int, fn any, name string) opcodeInfo { return opcodeInfo{typ: typ, fn: fn, name: name} }
 
 // State of the interpreter.
 var (

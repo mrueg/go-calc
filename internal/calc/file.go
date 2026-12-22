@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -38,9 +39,8 @@ type FileIO struct {
 
 var (
 	files   [MAXFILES]FileIO
-	ioindex [MAXFILES]int // slots of the open files, in order of opening
+	ioindex []int // slots of the open files, in order of opening
 	lastid  = FILEID_STDERR
-	idnum   = 3 // number of open files
 )
 
 // fileInit sets up the entries for the standard streams.
@@ -48,14 +48,13 @@ func fileInit() {
 	files[0] = FileIO{id: FILEID_STDIN, fp: stdin, name: "(stdin)", reading: true, action: 'r', mode: "r"}
 	files[1] = FileIO{id: FILEID_STDOUT, fp: stdout, name: "(stdout)", writing: true, action: 'w', mode: "w"}
 	files[2] = FileIO{id: FILEID_STDERR, fp: stderr, name: "(stderr)", writing: true, action: 'w', mode: "w"}
-	for i := 0; i < 3; i++ {
+	ioindex = []int{0, 1, 2}
+	for i := range ioindex {
 		if st, err := files[i].fp.stat(); err == nil {
 			files[i].dev, files[i].inode = devIno(&st)
 		}
-		ioindex[i] = i
 	}
 	lastid = FILEID_STDERR
-	idnum = 3
 	// Descriptors inherited from the parent are listed as well, opened
 	// in the widest mode their access mode allows, as C's fdopen does.
 	// This relies on fileInit running before calc opens any file of its
@@ -77,10 +76,9 @@ func fileInit() {
 			continue
 		}
 		name := fmt.Sprintf("descriptor[%d]", fd)
-		initFileio(&files[idnum], name, mode, idnum, newFile(os.NewFile(uintptr(fd), name)))
-		ioindex[idnum] = idnum
-		idnum++
 		lastid++
+		initFileio(&files[lastid], name, mode, lastid, newFile(os.NewFile(uintptr(fd), name)))
+		ioindex = append(ioindex, lastid)
 	}
 }
 
@@ -88,36 +86,25 @@ func fileInit() {
 func initFileio(fiop *FileIO, name, mode string, id int, fp *File) {
 	st, _ := fp.stat()
 	dev, ino := devIno(&st)
+	plus := strings.Contains(mode, "+")
 	*fiop = FileIO{id: id, fp: fp, name: name, dev: dev, inode: ino}
-	modestr := ""
-	if mode != "" {
-		switch mode[0] {
-		case 'r':
-			modestr = "r"
-			fiop.reading = true
-		case 'w':
-			modestr = "w"
-			fiop.writing = true
-		case 'a':
-			modestr = "a"
-			fiop.writing = true
-			fiop.appending = true
-		}
+	switch at(mode, 0) {
+	case 'r':
+		fiop.reading, fiop.writing = true, plus
+	case 'w':
+		fiop.reading, fiop.writing = plus, true
+	case 'a':
+		fiop.reading, fiop.writing, fiop.appending = plus, true, true
+	default:
+		return
 	}
-	if modestr != "" {
-		if strings.Contains(mode, "b") {
-			modestr += "b"
-		}
-		if strings.Contains(mode, "+") {
-			if modestr[0] == 'r' {
-				fiop.writing = true
-			} else {
-				fiop.reading = true
-			}
-			modestr += "+"
-		}
+	fiop.mode = mode[:1]
+	if strings.Contains(mode, "b") {
+		fiop.mode += "b"
 	}
-	fiop.mode = modestr
+	if plus {
+		fiop.mode += "+"
+	}
 }
 
 // freeslot returns the index of an unused slot of the file table.
@@ -133,7 +120,7 @@ func freeslot() int {
 
 // openid opens a file and returns its id, FILEID_NONE if that fails.
 func openid(name, mode string) int {
-	if idnum >= MAXFILES {
+	if len(ioindex) >= MAXFILES {
 		return -E_MANYOPEN
 	}
 	i := freeslot()
@@ -142,15 +129,14 @@ func openid(name, mode string) int {
 		return FILEID_NONE
 	}
 	lastid++
-	ioindex[idnum] = i
-	idnum++
+	ioindex = append(ioindex, i)
 	initFileio(&files[i], name, mode, lastid, fp)
 	return lastid
 }
 
 // openpathid opens a file found in a list of directories.
 func openpathid(name, mode, pathlist string) int {
-	if idnum >= MAXFILES {
+	if len(ioindex) >= MAXFILES {
 		return -E_MANYOPEN
 	}
 	i := freeslot()
@@ -159,8 +145,7 @@ func openpathid(name, mode, pathlist string) int {
 		return FILEID_NONE
 	}
 	lastid++
-	ioindex[idnum] = i
-	idnum++
+	ioindex = append(ioindex, i)
 	initFileio(&files[i], openpath, mode, lastid, fp)
 	return lastid
 }
@@ -168,18 +153,17 @@ func openpathid(name, mode, pathlist string) int {
 // reopenid reopens a file id with another mode, and possibly another file
 // if name is not "".
 func reopenid(id int, mode, name string) int {
-	if id == FILEID_STDIN || id == FILEID_STDOUT || id == FILEID_STDERR {
+	if isStdid(id) {
 		mathError("Cannot freopen stdin, stdout, or stderr")
 	}
 	var fiop *FileIO
 	var fp *File
-	i := ioslot(id, 3)
-	if i == idnum {
+	if i := ioslot(id); i < 0 {
 		if name == "" {
 			eprintf("File not open, need file name\n")
 			return FILEID_NONE
 		}
-		if idnum >= MAXFILES {
+		if len(ioindex) >= MAXFILES {
 			eprintf("Too many open files\n")
 			return FILEID_NONE
 		}
@@ -190,59 +174,48 @@ func reopenid(id int, mode, name string) int {
 			eprintf("Cannot open file\n")
 			return FILEID_NONE
 		}
-		ioindex[idnum] = j
-		idnum++
-		fiop.id = id
+		ioindex = append(ioindex, j)
 	} else {
 		fiop = &files[ioindex[i]]
 		fiop.fp.close()
 		if name == "" {
-			fp = fOpen(fiop.name, mode)
-		} else {
-			fp = fOpen(name, mode)
+			name = fiop.name
 		}
+		fp = fOpen(name, mode)
 		if fp == nil {
 			fiop.name = ""
-			idnum--
-			for ; i < idnum; i++ {
-				ioindex[i] = ioindex[i+1]
-			}
+			ioindex = slices.Delete(ioindex, i, i+1)
 			return FILEID_NONE
 		}
-	}
-	if name == "" {
-		name = fiop.name
 	}
 	initFileio(fiop, name, mode, id, fp)
 	return id
 }
 
-// ioslot returns the position in ioindex of the open file id, searching
-// from position from, or idnum if it is not open.
-func ioslot(id, from int) int {
-	for i := from; i < idnum; i++ {
-		if files[ioindex[i]].id == id {
-			return i
-		}
-	}
-	return idnum
+// isStdid reports whether id is that of a standard stream.
+func isStdid(id int) bool {
+	return id == FILEID_STDIN || id == FILEID_STDOUT || id == FILEID_STDERR
+}
+
+// ioslot returns the position in ioindex of the open file id, or -1 if it is
+// not open.
+func ioslot(id int) int {
+	return slices.IndexFunc(ioindex, func(slot int) bool { return files[slot].id == id })
 }
 
 // findid returns the entry of an open file, nil if there is none.  If
 // writable is 1 or 0, the file must be open for writing or reading.
-func findid(id int, writable int) *FileIO {
+func findid(id, writable int) *FileIO {
 	if id < 0 || id > lastid {
 		return nil
 	}
-	i := ioslot(id, 0)
-	if i == idnum {
+	i := ioslot(id)
+	if i < 0 {
 		return nil
 	}
 	fiop := &files[ioindex[i]]
-	if writable >= 0 {
-		if writable != 0 && !fiop.writing || writable == 0 && !fiop.reading {
-			return nil
-		}
+	if writable > 0 && !fiop.writing || writable == 0 && !fiop.reading {
+		return nil
 	}
 	return fiop
 }
@@ -259,25 +232,19 @@ func indexid(index int) int {
 
 // closeid closes a file.  It returns 1 if it was not open, EOF on error.
 func closeid(id int) int {
-	if id == FILEID_STDIN || id == FILEID_STDOUT || id == FILEID_STDERR {
+	if isStdid(id) {
 		mathError("Cannot close stdin, stdout, or stderr")
 	}
-	i := ioslot(id, 3)
-	if i == idnum {
+	i := ioslot(id)
+	if i < 0 {
 		return 1
 	}
 	fiop := &files[ioindex[i]]
-	idnum--
-	for ; i < idnum; i++ {
-		ioindex[i] = ioindex[i+1]
-	}
-	fiop.name = ""
-	bad := fiop.fp.ferror()
-	if fiop.fp.close() != nil {
-		bad = true
-	}
-	fiop.fp = nil
-	if bad {
+	ioindex = slices.Delete(ioindex, i, i+1)
+	fp := fiop.fp
+	fiop.fp, fiop.name = nil, ""
+	bad := fp.ferror()
+	if fp.close() != nil || bad {
 		return EOF
 	}
 	return 0
@@ -286,38 +253,30 @@ func closeid(id int) int {
 // closeall closes all files but the standard streams.
 func closeall() int {
 	err := 0
-	for i := 3; i < idnum; i++ {
-		fiop := &files[ioindex[i]]
-		if fiop.fp != nil {
-			fiop.name = ""
-			if fiop.fp.close() != nil {
-				err = EOF
-			}
-			fiop.fp = nil
+	for _, slot := range ioindex[3:] {
+		fiop := &files[slot]
+		if fiop.fp.close() != nil {
+			err = EOF
 		}
+		fiop.fp, fiop.name = nil, ""
 	}
-	idnum = 3
+	ioindex = ioindex[:3]
 	return err
 }
 
 // errorid reports whether a file has its error indicator set.
 func errorid(id int) bool {
 	fiop := findid(id, -1)
-	if fiop == nil {
-		return true
-	}
-	return fiop.fp.ferror()
+	return fiop == nil || fiop.fp.ferror()
 }
 
 // eofid reports whether a file is at its end.
 func eofid(id int) bool {
 	fiop := findid(id, -1)
-	if fiop == nil {
-		return true
-	}
-	return fiop.fp.feof()
+	return fiop == nil || fiop.fp.feof()
 }
 
+// flushfp flushes a stream.  It returns EOF on error.
 func flushfp(fp *File) int {
 	if fp.flush() != nil {
 		return EOF
@@ -337,8 +296,8 @@ func flushid(id int) int {
 // flushall flushes all files open for writing but the standard streams.
 func flushall() int {
 	err := 0
-	for i := 3; i < idnum; i++ {
-		fiop := &files[ioindex[i]]
+	for _, slot := range ioindex[3:] {
+		fiop := &files[slot]
 		if fiop.writing && fiop.action != 'r' {
 			err |= flushfp(fiop.fp)
 		}
@@ -346,23 +305,33 @@ func flushall() int {
 	return err
 }
 
-// toReading prepares a file for reading after writing.
+// toReading prepares a file for reading.  After writing, that takes a seek,
+// which fails if the file is not seekable.
 func (fiop *FileIO) toReading() bool {
-	if fiop.action == 'w' {
-		if fiop.fp.flush() != nil {
-			return false
-		}
+	if fiop.action == 'w' && fiop.fp.seek(0, io.SeekCurrent) != nil {
+		return false
 	}
 	fiop.action = 'r'
 	return true
 }
 
-// toWriting prepares a file for writing after reading.
-func (fiop *FileIO) toWriting() {
-	if fiop.action == 'r' {
-		fiop.fp.syncRead()
+// toWriting prepares a file for writing.  After reading, that takes a seek,
+// which fails if the file is not seekable.
+func (fiop *FileIO) toWriting() bool {
+	if fiop.action == 'r' && fiop.fp.seek(0, io.SeekCurrent) != nil {
+		return false
 	}
 	fiop.action = 'w'
+	return true
+}
+
+// skipwhite skips white space.
+func skipwhite(fp *File) {
+	c := fp.getc()
+	for isspacec(c) {
+		c = fp.getc()
+	}
+	fp.ungetc(c)
 }
 
 func isspacec(c int) bool {
@@ -373,7 +342,7 @@ func isspacec(c int) bool {
 // end it: 1 newline, 2 NUL, 4 white space (leading white space is skipped).
 // With flag 8 the terminating character is not included.  It returns 0 on
 // success, EOF at end of file, and a positive number on other errors.
-func readid(id int, flags int, retstr **String) int {
+func readid(id, flags int, retstr **String) int {
 	fiop := findid(id, 0)
 	if fiop == nil {
 		return 1
@@ -386,16 +355,10 @@ func readid(id int, flags int, retstr **String) int {
 	if !fiop.toReading() {
 		return 3
 	}
-	var c int
 	if wsstop {
-		for {
-			c = fp.getc()
-			if !isspacec(c) {
-				break
-			}
-		}
-		fp.ungetc(c)
+		skipwhite(fp)
 	}
+	var c int
 	var str []byte
 	for {
 		c = fp.getc()
@@ -475,28 +438,27 @@ func octetString(o Octet) string { return string(octetCString(o)) }
 
 // printformatted prints a value for idprintf.
 func printformatted(vp *Value, printstring, printchar bool) {
+	if !printstring && !printchar {
+		printvalue(vp, PRINT_NORMAL)
+		return
+	}
 	var data []byte
 	switch vp.vType {
 	case V_OCTET:
-		switch {
-		case printstring:
+		if printstring {
 			mathStr(octetString(vp.vOctet()))
-		case printchar:
+		} else {
 			mathChr(int(vp.vOctet().get()))
-		default:
-			printvalue(vp, PRINT_NORMAL)
 		}
 		return
 	case V_BLOCK:
 		data = vp.vBlock().data
 	case V_NBLOCK:
-		if vp.vNblock().blk == nil || vp.vNblock().blk.data == nil {
-			if !printstring && !printchar {
-				printvalue(vp, PRINT_NORMAL)
-			}
+		blk := vp.vNblock().blk
+		if blk == nil || blk.data == nil {
 			return
 		}
-		data = vp.vNblock().blk.data
+		data = blk.data
 	default:
 		printvalue(vp, PRINT_NORMAL)
 		return
@@ -504,26 +466,24 @@ func printformatted(vp *Value, printstring, printchar bool) {
 	switch {
 	case printstring:
 		mathStr(cstr(data))
-	case printchar:
-		if len(data) > 0 {
-			mathChr(int(data[0]))
-		} else {
-			mathChr(0)
-		}
+	case len(data) > 0:
+		mathChr(int(data[0]))
 	default:
-		printvalue(vp, PRINT_NORMAL)
+		mathChr(0)
 	}
 }
 
 // idprintf prints values to a file according to a format.
-func idprintf(id int, format string, count int, vals []*Value) int {
+func idprintf(id int, format string, vals []*Value) int {
 	fiop := findid(id, 1)
 	if fiop == nil {
 		return 1
 	}
-	fiop.toWriting()
-	printstring := false
-	printchar := false
+	if !fiop.toWriting() {
+		return 3
+	}
+	// As in C, these stay set for the conversions after a %s or %c.
+	printstring, printchar := false, false
 	mathSetfp(fiop.fp)
 	p := 0
 	next := func() int {
@@ -533,11 +493,7 @@ func idprintf(id int, format string, count int, vals []*Value) int {
 		}
 		return c
 	}
-	for {
-		ch := next()
-		if ch == 0 {
-			break
-		}
+	for ch := next(); ch != 0; ch = next() {
 		if ch != '%' {
 			mathChr(ch)
 			continue
@@ -609,8 +565,7 @@ func idprintf(id int, format string, count int, vals []*Value) int {
 			mathChr(ch)
 			continue
 		}
-		count--
-		if count < 0 {
+		if len(vals) == 0 {
 			mathPad(width)
 			continue
 		}
@@ -646,12 +601,14 @@ func idprintf(id int, format string, count int, vals []*Value) int {
 }
 
 // idfputc writes a character to a file.
-func idfputc(id int, ch int) int {
+func idfputc(id, ch int) int {
 	fiop := findid(id, 1)
 	if fiop == nil {
 		return 1
 	}
-	fiop.toWriting()
+	if !fiop.toWriting() {
+		return 2
+	}
 	mathSetfp(fiop.fp)
 	mathChr(ch)
 	mathSetfp(stdout)
@@ -659,7 +616,7 @@ func idfputc(id int, ch int) int {
 }
 
 // idungetc pushes a character back onto a file being read.
-func idungetc(id int, ch int) int {
+func idungetc(id, ch int) int {
 	fiop := findid(id, 0)
 	if fiop == nil || fiop.action != 'r' {
 		return -2
@@ -673,7 +630,9 @@ func idfputs(id int, str *String) int {
 	if fiop == nil {
 		return 1
 	}
-	fiop.toWriting()
+	if !fiop.toWriting() {
+		return 2
+	}
 	fiop.fp.write(str.sStr)
 	return 0
 }
@@ -684,7 +643,9 @@ func idfputstr(id int, str string) int {
 	if fiop == nil {
 		return 1
 	}
-	fiop.toWriting()
+	if !fiop.toWriting() {
+		return 2
+	}
 	mathSetfp(fiop.fp)
 	mathStr(str)
 	mathChr(0)
@@ -692,6 +653,7 @@ func idfputstr(id int, str string) int {
 	return 0
 }
 
+// rewindfp moves to the start of a stream and clears its indicators.
 func rewindfp(fp *File) {
 	_ = fp.seek(0, io.SeekStart)
 	fp.clearerr()
@@ -710,8 +672,8 @@ func rewindid(id int) int {
 
 // rewindall rewinds all files but the standard streams.
 func rewindall() {
-	for i := 3; i < idnum; i++ {
-		fiop := &files[ioindex[i]]
+	for _, slot := range ioindex[3:] {
+		fiop := &files[slot]
 		rewindfp(fiop.fp)
 		fiop.action = 0
 	}
@@ -809,8 +771,8 @@ func showfiles() {
 	var listed [MAXFILES]bool
 	var inodes [MAXFILES]uint64
 	var sizes [MAXFILES]int64
-	for i := 0; i < idnum; i++ {
-		fiop := &files[ioindex[i]]
+	for i, slot := range ioindex {
+		fiop := &files[slot]
 		st, err := fiop.fp.stat()
 		if err != nil {
 			printf("Bad fstat for file %d\n", fiop.id)
@@ -820,23 +782,19 @@ func showfiles() {
 			sizes[i] = st.Size
 		}
 	}
-	for i := 0; i < idnum; i++ {
+	for i, slot := range ioindex {
 		if listed[i] {
 			continue
 		}
-		fiop := &files[ioindex[i]]
 		printf("\t")
-		printid(fiop.id, PRINT_UNAMBIG)
+		printid(files[slot].id, PRINT_UNAMBIG)
 		if sizes[i] == -1 {
 			mathChr('\n')
 			continue
 		}
 		printf(" size = %d\n", sizes[i])
-		for j := i + 1; j < idnum; j++ {
-			if listed[j] || sizes[j] == -1 {
-				continue
-			}
-			if inodes[j] == inodes[i] {
+		for j := i + 1; j < len(ioindex); j++ {
+			if !listed[j] && sizes[j] != -1 && inodes[j] == inodes[i] {
 				listed[j] = true
 				printf("\t  = ")
 				printid(files[ioindex[j]].id, PRINT_UNAMBIG)
@@ -844,82 +802,44 @@ func showfiles() {
 			}
 		}
 	}
-	printf("\tNumber open = %d\n", idnum)
+	printf("\tNumber open = %d\n", len(ioindex))
 	printf("\tLastid = %d\n", lastid)
 }
 
-// getscanfield reads characters that are (or, with negative scannum, are
-// not) among the scannum characters of scanset, up to width characters.
-func getscanfield(fp *File, skip bool, width int, scannum int, scanset string, strptr *string) {
-	comp := scannum < 0
-	if comp {
-		scannum = -scannum
-	}
+// getscanfield reads up to width characters, or without a limit if width is
+// 0, ending at one for which stop returns true, or at a NUL.  The character
+// that stop matched is left to be read again, unless, as in C, it is the
+// width-th one.
+func getscanfield(fp *File, width int, stop func(c int) bool) string {
 	var str []byte
-	chnum := 0
-	var c int
-	for {
-		c = fp.getc()
+	for n := 1; ; n++ {
+		c := fp.getc()
 		if c == EOF || c == 0 {
 			break
 		}
-		chnum++
-		if scannum != 0 && (strings.IndexByte(scanset[:scannum], byte(c)) < 0) != comp {
+		if stop(c) {
+			if n != width {
+				fp.ungetc(c)
+			}
 			break
 		}
-		if !skip {
-			str = append(str, byte(c))
-		}
-		if chnum == width {
+		str = append(str, byte(c))
+		if n == width {
 			break
 		}
 	}
-	if !(width != 0 && chnum == width) && c != 0 {
-		fp.ungetc(c)
-	}
-	if !skip {
-		*strptr = string(str)
-	}
+	return string(str)
 }
 
-// getscanwhite reads white space, or with negative scannum, characters
-// that are not white space.
-func getscanwhite(fp *File, skip bool, width int, scannum int, strptr *string) {
-	comp := scannum < 0
-	if comp {
-		scannum = -scannum
-	}
-	var str []byte
-	chnum := 0
-	var c int
-	for {
-		c = fp.getc()
-		if c == EOF || c == 0 {
-			break
-		}
-		chnum++
-		if scannum != 0 && !isspacec(c) != comp {
-			break
-		}
-		if !skip {
-			str = append(str, byte(c))
-		}
-		if chnum == width {
-			break
-		}
-	}
-	if !(width != 0 && chnum == width) && c != 0 {
-		fp.ungetc(c)
-	}
-	if !skip {
-		*strptr = string(str)
-	}
+// getscanwhite skips white space, and a NUL that ends it.
+func getscanwhite(fp *File) {
+	getscanfield(fp, 0, func(c int) bool { return !isspacec(c) })
 }
 
 // fscanfile reads values from a file according to a scanf format and
 // assigns them to the variables vals point to.  It returns the number of
 // assignments, or EOF at end of file.
-func fscanfile(fp *File, format string, count int, vals []*Value) int {
+func fscanfile(fp *File, format string, vals []*Value) int {
 	if fp.feof() {
 		return EOF
 	}
@@ -929,28 +849,30 @@ func fscanfile(fp *File, format string, count int, vals []*Value) int {
 		p++
 		return c
 	}
-	assign := func() *Value {
+	assnum := 0
+	// target returns the next variable to assign to.
+	target := func() *Value {
 		v := vals[0]
 		vals = vals[1:]
-		count--
+		assnum++
 		if v.vType != V_ADDR {
 			mathError("fscanfile: assigning to non-variable")
 		}
 		return v.vAddr()
 	}
-	assnum := 0
+	assign := func(vp *Value, val Value) {
+		val.vSubtype = vp.vSubtype
+		*vp = val
+	}
 	for {
 		var f byte
 		var c int
 		for {
 			f = next()
 			if isspacec(int(f)) {
-				getscanwhite(fp, true, 0, 6, nil)
-				for {
+				getscanwhite(fp)
+				for isspacec(int(f)) {
 					f = next()
-					if !isspacec(int(f)) {
-						break
-					}
 				}
 			}
 			c = fp.getc()
@@ -970,7 +892,7 @@ func fscanfile(fp *File, format string, count int, vals []*Value) int {
 		}
 		fp.ungetc(c)
 		skip := f == '*'
-		if !skip && count == 0 {
+		if !skip && len(vals) == 0 {
 			return assnum
 		}
 		if skip {
@@ -987,45 +909,34 @@ func fscanfile(fp *File, format string, count int, vals []*Value) int {
 			if width == 0 {
 				width = 1
 			}
-			getscanfield(fp, skip, width, 0, "", &str)
+			str = getscanfield(fp, width, func(int) bool { return false })
 		case 's':
-			getscanwhite(fp, true, 0, 6, nil)
+			getscanwhite(fp)
 			if fp.feof() {
 				return assnum
 			}
-			getscanwhite(fp, skip, width, -6, &str)
+			str = getscanfield(fp, width, isspacec)
 		case '[':
-			f = at(format, p)
-			comp := f == '^'
+			comp := at(format, p) == '^'
 			if comp {
 				p++
-				f = at(format, p)
 			}
-			start := p
-			if f == 0 {
+			// A "]" right at the start belongs to the set.
+			set := format[min(p, len(format)):]
+			if set == "" {
 				return assnum
 			}
-			from := p
-			if f == ']' {
-				from++
-			}
-			end := -1
-			if from <= len(format) {
-				if k := strings.IndexByte(format[from:], ']'); k >= 0 {
-					end = from + k
-				}
-			}
-			if end < 0 {
+			end := strings.IndexByte(set[1:], ']') + 1
+			if end == 0 {
 				return assnum
 			}
-			scannum := end - start
-			if comp {
-				scannum = -scannum
-			}
-			p = end + 1
-			getscanfield(fp, skip, width, scannum, format[start:end], &str)
+			set = set[:end]
+			p += end + 1
+			str = getscanfield(fp, width, func(c int) bool {
+				return (strings.IndexByte(set, byte(c)) >= 0) == comp
+			})
 		case 'f', 'e', 'r', 'i':
-			getscanwhite(fp, true, 0, 6, nil)
+			getscanwhite(fp)
 			if fp.feof() {
 				return assnum
 			}
@@ -1033,42 +944,29 @@ func fscanfile(fp *File, format string, count int, vals []*Value) int {
 				fskipnum(fp)
 				continue
 			}
-			assnum++
-			v := assign()
-			subtype := v.vSubtype
-			freevalue(v)
-			freadsum(fp, v)
-			v.vSubtype = subtype
+			v := target()
+			assign(v, freadsum(fp))
 			continue
 		case 'n':
-			assnum++
-			v := assign()
-			subtype := v.vSubtype
-			freevalue(v)
+			v := target()
 			cur, err := fp.tell()
 			if err != nil || cur < 0 {
 				mathError("fscanfile: failed to ftello file")
 			}
-			*v = Value{vType: V_NUM, vSubtype: subtype}
-			v.setNum(qzint(big.NewInt(cur)))
+			assign(v, numValue(qzint(big.NewInt(cur))))
 			continue
 		default:
 			eprintf("Unsupported scan specifier")
 			return assnum
 		}
 		if !skip {
-			assnum++
-			v := assign()
-			subtype := v.vSubtype
-			freevalue(v)
-			*v = Value{vType: V_STR, vSubtype: subtype}
-			v.setStr(makestring(str))
+			assign(target(), strValue(makestring(str)))
 		}
 	}
 }
 
 // fscanfid reads values from a file according to a format.
-func fscanfid(id int, format string, count int, vals []*Value) int {
+func fscanfid(id int, format string, vals []*Value) int {
 	fiop := findid(id, 0)
 	if fiop == nil {
 		return -2
@@ -1076,25 +974,22 @@ func fscanfid(id int, format string, count int, vals []*Value) int {
 	if !fiop.toReading() {
 		return -4
 	}
-	return fscanfile(fiop.fp, format, count, vals)
+	return fscanfile(fiop.fp, format, vals)
 }
 
 // scanfstr reads values from a string according to a format.
-func scanfstr(str, format string, count int, vals []*Value) int {
-	return fscanfile(memFile([]byte(str)), format, count, vals)
+func scanfstr(str, format string, vals []*Value) int {
+	return fscanfile(memFile([]byte(str)), format, vals)
 }
 
-// fgetch reads a character like C code reading into a char: EOF stays -1.
-func fgetch(fp *File) int { return fp.getc() }
-
 // freadnum reads a number, possibly imaginary, from a file.
-func freadnum(fp *File, valptr *Value) {
-	decimals, exp := 0, 0
-	sign, negexp, havedp, imag, exptoobig := false, false, false, false, false
-	ch := fgetch(fp)
+func freadnum(fp *File) Value {
+	var decimals, exp int
+	var sign, negexp, havedp, imag, exptoobig bool
+	ch := fp.getc()
 	if ch == '+' || ch == '-' {
 		sign = ch == '-'
-		ch = fgetch(fp)
+		ch = fp.getc()
 	}
 	num := new(big.Int)
 	ten := big.NewInt(10)
@@ -1110,13 +1005,13 @@ func freadnum(fp *File, valptr *Value) {
 		} else {
 			break
 		}
-		ch = fgetch(fp)
+		ch = fp.getc()
 	}
 	if ch == 'e' || ch == 'E' {
-		ch = fgetch(fp)
+		ch = fp.getc()
 		if ch == '+' || ch == '-' {
 			negexp = ch == '-'
-			ch = fgetch(fp)
+			ch = fp.getc()
 		}
 		for ch >= '0' && ch <= '9' {
 			if !exptoobig {
@@ -1125,7 +1020,7 @@ func freadnum(fp *File, valptr *Value) {
 					exptoobig = true
 				}
 			}
-			ch = fgetch(fp)
+			ch = fp.getc()
 		}
 	}
 	if ch == 'i' || ch == 'I' {
@@ -1134,13 +1029,10 @@ func freadnum(fp *File, valptr *Value) {
 		fp.ungetc(ch)
 	}
 	if num.Sign() == 0 {
-		*valptr = Value{vType: V_NUM}
-		valptr.setNum(qzero)
-		return
+		return numValue(qzero)
 	}
 	if exptoobig {
-		*valptr = errorValue(E_BIGEXP)
-		return
+		return errorValue(E_BIGEXP)
 	}
 	if sign {
 		num.Neg(num)
@@ -1166,74 +1058,71 @@ func freadnum(fp *File, valptr *Value) {
 	if imag {
 		c := comalloc()
 		c.imag = q
-		*valptr = Value{vType: V_COM}
-		valptr.setCom(c)
-	} else {
-		*valptr = Value{vType: V_NUM}
-		valptr.setNum(q)
+		return comValue(c)
 	}
+	return numValue(q)
 }
 
 // freadsum reads a sum of products of numbers.
-func freadsum(fp *File, valptr *Value) {
-	var v1, v2, v3 Value
-	freadprod(fp, &v1)
-	ch := fgetch(fp)
+func freadsum(fp *File) Value {
+	v1 := freadprod(fp)
+	ch := fp.getc()
 	for ch == '+' || ch == '-' {
-		freadprod(fp, &v2)
+		v2 := freadprod(fp)
+		var v3 Value
 		if ch == '+' {
 			addvalue(&v1, &v2, &v3)
 		} else {
 			subvalue(&v1, &v2, &v3)
 		}
 		v1 = v3
-		ch = fgetch(fp)
+		ch = fp.getc()
 	}
 	fp.ungetc(ch)
-	*valptr = v1
+	return v1
 }
 
 // freadprod reads a product or quotient of numbers.
-func freadprod(fp *File, valptr *Value) {
-	var v1, v2, v3 Value
-	freadnum(fp, &v1)
-	ch := fgetch(fp)
+func freadprod(fp *File) Value {
+	v1 := freadnum(fp)
+	ch := fp.getc()
 	for ch == '*' || ch == '/' {
-		freadnum(fp, &v2)
+		v2 := freadnum(fp)
+		var v3 Value
 		if ch == '*' {
 			mulvalue(&v1, &v2, &v3)
 		} else {
 			divvalue(&v1, &v2, &v3)
 		}
 		v1 = v3
-		ch = fgetch(fp)
+		ch = fp.getc()
 	}
 	fp.ungetc(ch)
-	*valptr = v1
+	return v1
 }
 
 // fskipnum skips what freadsum would read.
 func fskipnum(fp *File) {
 	var ch int
 	for {
-		ch = fgetch(fp)
+		ch = fp.getc()
 		if ch == '+' || ch == '-' {
-			ch = fgetch(fp)
+			ch = fp.getc()
 		}
 		for ch >= '0' && ch <= '9' || ch == '.' {
-			ch = fgetch(fp)
+			ch = fp.getc()
 		}
 		if ch == 'e' || ch == 'E' {
-			ch = fgetch(fp)
+			ch = fp.getc()
 			if ch == '+' || ch == '-' {
-				ch = fgetch(fp)
+				ch = fp.getc()
 			}
 			for ch >= '0' && ch <= '9' {
-				ch = fgetch(fp)
+				ch = fp.getc()
 			}
 		}
 		if ch == 'i' || ch == 'I' {
-			ch = fgetch(fp)
+			ch = fp.getc()
 		}
 		if ch != '/' && ch != '*' && ch != '+' && ch != '-' {
 			break
@@ -1253,6 +1142,18 @@ func isattyid(id int) int {
 		return 1
 	}
 	return 0
+}
+
+// matchrest reads characters as long as they are those of rest, and reports
+// whether all of them were.  It also returns the last character read, which
+// is r if rest is empty.
+func matchrest(fp *File, rest string, r int) (bool, int) {
+	for _, c := range []byte(rest) {
+		if r = fp.getc(); r == EOF || byte(r) != c {
+			return false, r
+		}
+	}
+	return true, r
 }
 
 // fsearch looks for a string in a file between the positions start and
@@ -1299,23 +1200,12 @@ func fsearch(id int, str string, start, end zvalue, res *zvalue) int {
 			if err != nil {
 				return -3
 			}
-			k := 0
-			for ; k < len(rest); k++ {
-				r = fp.getc()
-				if r == EOF || byte(r) != rest[k] {
-					break
-				}
-			}
+			found, r := matchrest(fp, rest, r)
 			if r == EOF {
 				break
 			}
-			if k == len(rest) {
-				found, err := fp.tell()
-				if err != nil {
-					return -5
-				}
-				found--
-				*res = big.NewInt(found - int64(len(rest)))
+			if found {
+				*res = big.NewInt(cur - 1)
 				return 0
 			}
 			if fp.seek(cur, io.SeekStart) != nil {
@@ -1375,18 +1265,11 @@ func frsearch(id int, str string, first, last zvalue, res *zvalue) int {
 			return EOF
 		}
 		if byte(r) == c {
-			k := 0
-			for k < len(rest) {
-				r = fp.getc()
-				if r == EOF || byte(r) != rest[k] {
-					break
-				}
-				k++
-			}
+			found, r := matchrest(fp, rest, r)
 			if r == EOF {
 				return EOF
 			}
-			if k == len(rest) {
+			if found {
 				*res = big.NewInt(cur)
 				fp.ungetc(r)
 				return 0

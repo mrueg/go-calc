@@ -1,28 +1,11 @@
 package calc
 
-// checkEpsilon: verify that 0 < epsilon < 1
-//
-// given:
-//
-//	q       epsilon or eps argument
-//
-// returns:
-//
-//	false   q is NULL or q <= 0 or q >= 1
-//	true    0 < q < 1
+// checkEpsilon reports whether q is a valid epsilon: 0 < q < 1.
 func checkEpsilon(q *Number) bool {
-	if q == nil || qisneg(q) || qiszero(q) || qisone(q) || qreli(q, 1) > 0 {
-		return false
-	}
-	return true
+	return q != nil && qispos(q) && qreli(q, 1) < 0
 }
 
-// setepsilon: Set the default epsilon for approximate calculations.
-// This must be greater than zero.
-//
-// given:
-//
-//	q               number to be set as the new epsilon
+// setepsilon sets the default epsilon for approximate calculations.
 func setepsilon(q *Number) {
 	if !checkEpsilon(q) {
 		mathError("Invalid value for epsilon: must be: 0 < epsilon < 1")
@@ -31,14 +14,35 @@ func setepsilon(q *Number) {
 	conf.epsilon = q
 }
 
-// qminv: Return the inverse of one number modulo another.
-// That is, find x such that:
+// modresidue returns the number congruent to z modulo m which is selected by
+// config("mod"): z itself or the negative number z - |m|.  z is between 0 and
+// |m|.
+func modresidue(z, m zvalue) *Number {
+	rnd := conf.mod
+	neg := rnd&4 == 0 && zisneg(m)
+	if rnd&1 != 0 {
+		neg = !neg
+	}
+	z2 := zsub(z, zabs(m))
+	if rnd&16 != 0 {
+		// Take the one closer to zero.
+		if t := zabsrel(z, z2); t != 0 {
+			neg = t > 0
+		}
+	}
+	if neg {
+		return qzint(z2)
+	}
+	return qzint(z)
+}
+
+// qminv returns the inverse of one number modulo another.
+// That is, it finds x such that:
 //
-//	Ax = 1 (mod B)
+//	q1 * x = 1 (mod q2)
 //
-// Returns zero if the numbers are not relatively prime (temporary hack).
-func qminv(q1 *Number, q2 *Number) *Number {
-	var z1 zvalue
+// It returns zero if the numbers are not relatively prime.
+func qminv(q1, q2 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integers for minv")
 	}
@@ -51,43 +55,16 @@ func qminv(q1 *Number, q2 *Number) *Number {
 	if qisunit(q2) {
 		return qzero
 	}
-	rnd := conf.mod
-	var s int
-	if rnd&4 != 0 {
-		s = 0
-	} else {
-		s = b2i(zisneg(q2.num))
-	}
-	if rnd&1 != 0 {
-		s ^= 1
-	}
-	tmp := q2.num
-	tmp = zabs(tmp)
-	if zmodinv(q1.num, tmp, &z1) {
+	var inv zvalue
+	if zmodinv(q1.num, zabs(q2.num), &inv) {
 		return qzero
 	}
-	z2 := zsub(tmp, z1)
-	if rnd&16 != 0 {
-		t := zrel(z1, z2)
-		if t < 0 {
-			s = 0
-		} else if t > 0 {
-			s = 1
-		}
-	}
-	r := qalloc()
-	if s != 0 {
-		z2 = zsetsign(z2, true)
-		r.num = z2
-		return r
-	}
-	r.num = z1
-	return r
+	return modresidue(inv, q2.num)
 }
 
-// qpowermod: Return the residue modulo an integer (q3) of an integer (q1)
+// qpowermod returns the residue modulo an integer (q3) of an integer (q1)
 // raised to a positive integer (q2) power.
-func qpowermod(q1 *Number, q2 *Number, q3 *Number) *Number {
+func qpowermod(q1, q2, q3 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) || qisfrac(q3) {
 		mathError("Non-integers for pmod")
 	}
@@ -100,101 +77,56 @@ func qpowermod(q1 *Number, q2 *Number, q3 *Number) *Number {
 	if qisunit(q3) {
 		return qzero
 	}
-	rnd := conf.mod
-	var s int
-	if rnd&4 != 0 {
-		s = 0
-	} else {
-		s = b2i(zisneg(q3.num))
-	}
-	if rnd&1 != 0 {
-		s ^= 1
-	}
-	tmp := q3.num
-	tmp = zabs(tmp)
-	z1 := zpowermod(q1.num, q2.num, tmp)
-	if ziszero(z1) {
+	z := zpowermod(q1.num, q2.num, zabs(q3.num))
+	if ziszero(z) {
 		return qzero
 	}
-	z2 := zsub(tmp, z1)
-	if rnd&16 != 0 {
-		t := zrel(z1, z2)
-		if t < 0 {
-			s = 0
-		} else if t > 0 {
-			s = 1
-		}
-	}
-	r := qalloc()
-	if s != 0 {
-		z2 = zsetsign(z2, true)
-		r.num = z2
-		return r
-	}
-	r.num = z1
-	return r
+	return modresidue(z, q3.num)
 }
 
-// qpowi: Return the power function of one number with another.
-// The power must be integral.
-//
-//	q3 = qpowi(q1, q2);
-func qpowi(q1 *Number, q2 *Number) *Number {
-	var r *Number
-	var sign bool
-	var num zvalue
+// qpowi raises a number to an integral power.
+func qpowi(q1, q2 *Number) *Number {
 	if qisfrac(q2) {
 		mathError("Raising number to fractional power")
 	}
-	num = q1.num
-	zden := q1.den
-	z2 := q2.num
-	sign = zisneg(num) && zisodd(z2)
-	invert := zisneg(z2)
-	num = zabs(num)
-	z2 = zabs(z2)
-	if ziszero(num) && !ziszero(z2) {
+	num, den := zabs(q1.num), q1.den
+	power := zabs(q2.num)
+	neg := qisneg(q1) && zisodd(power)
+	invert := qisneg(q2)
+	switch {
+	case ziszero(num) && !ziszero(power):
 		if invert {
 			mathError("Zero raised to negative power")
 		}
 		return qzero
-	}
-	if zisunit(num) && zisunit(zden) {
-		if sign {
-			r = q1
-		} else {
-			r = qone
+	case zisunit(num) && zisunit(den):
+		if neg {
+			return q1
 		}
-		return r
-	}
-	if ziszero(z2) {
 		return qone
-	}
-	if zisunit(z2) {
+	case ziszero(power):
+		return qone
+	case zisunit(power):
 		if invert {
 			return qinv(q1)
 		}
 		return q1
 	}
-	r = qalloc()
 	if !zisunit(num) {
-		r.num = zpowi(num, z2)
+		num = zpowi(num, power)
 	}
-	if !zisunit(zden) {
-		r.den = zpowi(zden, z2)
+	if !zisunit(den) {
+		den = zpowi(den, power)
 	}
 	if invert {
-		z2 = r.num
-		r.num = r.den
-		r.den = z2
+		num, den = den, num
 	}
-	r.num = zsetsign(r.num, sign)
-	return r
+	return &Number{zsetsign(num, neg), den}
 }
 
-// qhypot: Given the legs of a right triangle, compute its hypotenuse within
-// the specified error.  This is sqrt(a^2 + b^2).
-func qhypot(q1 *Number, q2 *Number, epsilon *Number) *Number {
+// qhypot computes the hypotenuse sqrt(q1^2 + q2^2) of a right triangle within
+// the specified error.
+func qhypot(q1, q2, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for hypot")
 	}
@@ -204,18 +136,13 @@ func qhypot(q1 *Number, q2 *Number, epsilon *Number) *Number {
 	if qiszero(q2) {
 		return qqabs(q1)
 	}
-	tmp1 := qsquare(q1)
-	tmp2 := qsquare(q2)
-	tmp3 := qqadd(tmp1, tmp2)
-	tmp1 = qsqrt(tmp3, epsilon, conf.triground)
-	return tmp1
+	return qsqrt(qqadd(qsquare(q1), qsquare(q2)), epsilon, conf.triground)
 }
 
-// qlegtoleg: Given one leg of a right triangle with unit hypotenuse, calculate
-// the other leg within the specified error.  This is sqrt(1 - a^2).
-// If the wantneg flag is nonzero, then negative square root is returned.
-func qlegtoleg(q *Number, epsilon *Number, wantneg bool) *Number {
-	var num zvalue
+// qlegtoleg calculates the second leg of a right triangle with unit
+// hypotenuse from the first within the specified error.  This is
+// sqrt(1 - q^2), or the negative square root if wantneg is set.
+func qlegtoleg(q, epsilon *Number, wantneg bool) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for ltol")
 	}
@@ -228,160 +155,142 @@ func qlegtoleg(q *Number, epsilon *Number, wantneg bool) *Number {
 		}
 		return qone
 	}
-	num = q.num
-	num = zabs(num)
-	if zrel(num, q.den) >= 0 {
+	if zabsrel(q.num, q.den) >= 0 {
 		mathError("Leg too large for ltol")
 	}
-	qtmp1 := qsquare(q)
-	qtmp2 := qsub(qone, qtmp1)
-	res := qsqrt(qtmp2, epsilon, conf.triground)
+	res := qsqrt(qsub(qone, qsquare(q)), epsilon, conf.triground)
 	if wantneg {
-		qtmp1 = qneg(res)
-		res = qtmp1
+		return qneg(res)
 	}
 	return res
 }
 
-// qsqrt: Compute the square root of a real number.
-// Type of rounding if any depends on rnd.
-// If rnd & 32 is nonzero, result is exact for square numbers;
-// If rnd & 64 is nonzero, the negative square root is returned;
-// If rnd < 32, result is rounded to a multiple of epsilon
-//
-//	up, down, etc. depending on bits 0, 2, 4 of v.
-func qsqrt(q1 *Number, epsilon *Number, rnd int) *Number {
-	var r *Number
-	var tmp1 zvalue
-	var tmp2 zvalue
-	var quo zvalue
-	var mul zvalue
-	var s1 int
-	var s2 int
-	if qisneg(q1) {
+// halfRound returns the rounding for a calculation whose argument has been
+// rounded to the nearest integer.  s is the sign of the error of the
+// argument.  Rounding the result away from the error keeps it on the right
+// side of the exact value.
+func halfRound(s int) int {
+	switch {
+	case s < 0:
+		return 1
+	case s > 0:
+		return 0
+	default:
+		return 16
+	}
+}
+
+// qsqrt computes the square root of a real number.
+// The type of rounding, if any, depends on rnd.
+// If rnd & 32 is nonzero, the result is exact for square numbers;
+// if rnd & 64 is nonzero, the negative square root is returned;
+// if rnd < 32, the result is rounded to a multiple of epsilon
+// up, down, etc. depending on bits 0, 2, 4 of rnd.
+func qsqrt(q, epsilon *Number, rnd int) *Number {
+	if qisneg(q) {
 		mathError("Square root of negative number for qsqrt")
 	}
-	if qiszero(q1) {
+	if qiszero(q) {
 		return qzero
 	}
-	sign := b2i((rnd & 64) != 0)
 	if qiszero(epsilon) {
 		mathError("Zero epsilon for qsqrt")
 	}
-	etemp := *epsilon
-	etemp.num = zabs(etemp.num)
-	RS := rnd & 25
-	if RS&8 == 0 {
-		RS ^= b2i(zisneg(epsilon.num))
+	neg := rnd&64 != 0
+	sign, esign := b2i(neg), b2i(qisneg(epsilon))
+	rs := rnd & 25
+	if rs&8 == 0 {
+		rs ^= esign
 	}
 	if rnd&2 != 0 {
-		RS ^= sign ^ b2i(zisneg(epsilon.num))
+		rs ^= sign ^ esign
 	}
 	if rnd&4 != 0 {
-		RS ^= b2i(zisneg(epsilon.num))
+		rs ^= esign
 	}
-	RR := b2i(zisunit(q1.den) && qisunit(epsilon))
-	if rnd&32 != 0 || RR != 0 {
-		s1 = zsqrt(q1.num, &tmp1, RS)
-		if RR != 0 {
-			if ziszero(tmp1) {
+	toInt := zisunit(q.den) && qisunit(epsilon)
+	if rnd&32 != 0 || toInt {
+		var num, den zvalue
+		s := zsqrt(q.num, &num, rs)
+		if toInt {
+			if ziszero(num) {
 				return qzero
 			}
-			r = qalloc()
-			tmp1 = zsetsign(tmp1, sign != 0)
-			r.num = tmp1
-			return r
+			return qzint(zsetsign(num, neg))
 		}
-		if s1 == 0 {
-			s2 = zsqrt(q1.den, &tmp2, 0)
-			if s2 == 0 {
-				r = qalloc()
-				tmp1 = zsetsign(tmp1, sign != 0)
-				r.num = tmp1
-				r.den = tmp2
-				return r
-			}
+		if s == 0 && zsqrt(q.den, &den, 0) == 0 {
+			return &Number{zsetsign(num, neg), den}
 		}
 	}
-	up := 0
-	tmp1 = zsquare(epsilon.den)
-	tmp2 = zmul(tmp1, q1.num)
-	tmp1 = zsquare(epsilon.num)
-	divisor := zmul(tmp1, q1.den)
+
+	// Find the multiple mul of epsilon.  up says what remains to be done:
+	// add one if it is positive, nothing if it is negative, and one of
+	// these as selected by rnd if it is zero.
+	num := zmul(zsquare(epsilon.den), q.num)
+	den := zmul(zsquare(epsilon.num), q.den)
+	var quo, mul zvalue
+	up := -1
 	if rnd&16 != 0 {
-		tmp1 = zshift(tmp2, 2)
-		s1 = zquo(tmp1, divisor, &quo, 16)
-		s2 = zsqrt(quo, &tmp1, b2i(tern(s1 != 0, s1 < 0, 16 != 0)))
-		mul = zshift(tmp1, -1)
-		if zword(tmp1, 0)&1 != 0 {
+		// The lowest bit of twice the square root shows which multiple
+		// is the nearest.
+		var twice zvalue
+		s1 := zquo(zshift(num, 2), den, &quo, 16)
+		s2 := zsqrt(quo, &twice, halfRound(s1))
+		mul = zshift(twice, -1)
+		if zisodd(twice) {
 			up = s1 + s2
-		} else {
-			up = -1
 		}
 	} else {
-		s1 = zquo(tmp2, divisor, &quo, 0)
-		s2 = zsqrt(quo, &mul, 0)
+		s1 := zquo(num, den, &quo, 0)
+		s2 := zsqrt(quo, &mul, 0)
 		if s1+s2 != 0 {
 			up = 0
-		} else {
-			up = -1
 		}
 	}
 	if up == 0 {
 		if rnd&8 != 0 {
-			up = (RS ^ int(zword(mul, 0))) & 1
+			up = (rs ^ int(mul.Bit(0))) & 1
 		} else {
-			up = RS ^ sign
+			up = rs ^ sign
 		}
 	}
 	if up > 0 {
-		tmp2 = zadd(mul, one)
-		mul = tmp2
+		mul = zadd(mul, one)
 	}
 	if ziszero(mul) {
 		return qzero
 	}
-	r = qalloc()
-	tmp1, r.den = zreduce(mul, etemp.den)
-	tmp1 = zsetsign(tmp1, sign != 0)
-	r.num = zmul(tmp1, etemp.num)
-	return r
+	num, den = zreduce(mul, epsilon.den)
+	return &Number{zmul(zsetsign(num, neg), zabs(epsilon.num)), den}
 }
 
-// qisqrt: Calculate the integral part of the square root of a number.
+// qisqrt calculates the integral part of the square root of a number.
 // Example:  qisqrt(13) = 3.
 func qisqrt(q *Number) *Number {
-	var tmp zvalue
 	if qisneg(q) {
 		mathError("Square root of negative number for isqrt")
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	r := qalloc()
-	if qisint(q) {
-		zsqrt(q.num, &r.num, 0)
-		return r
+	z := q.num
+	if qisfrac(q) {
+		zquo(q.num, q.den, &z, 0)
 	}
-	zquo(q.num, q.den, &tmp, 0)
-	zsqrt(tmp, &r.num, 0)
+	r := qalloc()
+	zsqrt(z, &r.num, 0)
 	return r
 }
 
-// qissquare: Return whether or not a number is an exact square.
+// qissquare reports whether a number is an exact square.
 func qissquare(q *Number) bool {
-	flag := zissquare(q.num)
-	if qisint(q) || !flag {
-		return flag
-	}
-	return zissquare(q.den)
+	return zissquare(q.num) && (qisint(q) || zissquare(q.den))
 }
 
-// qiroot: Compute the greatest integer of the K-th root of a number.
+// qiroot computes the greatest integer of the q2-th root of q1.
 // Example:  qiroot(85, 3) = 4.
-func qiroot(q1 *Number, q2 *Number) *Number {
-	var tmp zvalue
-	if qisneg(q2) || qiszero(q2) || qisfrac(q2) {
+func qiroot(q1, q2 *Number) *Number {
+	if !qispos(q2) || qisfrac(q2) {
 		mathError("Taking number to bad root value")
 	}
 	if qiszero(q1) {
@@ -393,87 +302,70 @@ func qiroot(q1 *Number, q2 *Number) *Number {
 	if qistwo(q2) {
 		return qisqrt(q1)
 	}
-	r := qalloc()
-	if qisint(q1) {
-		r.num = zroot(q1.num, q2.num)
-		return r
+	z := q1.num
+	if qisfrac(q1) {
+		zquo(q1.num, q1.den, &z, 0)
 	}
-	zquo(q1.num, q1.den, &tmp, 0)
-	r.num = zroot(tmp, q2.num)
-	return r
+	return qzint(zroot(z, q2.num))
 }
 
-// qilog2: Return the greatest integer of the base 2 log of a number.
-// This is the number such that  1 <= x / log2(x) < 2.
-// Examples:  qilog2(8) = 3, qilog2(1.3) = 1, qilog2(1/7) = -3.
-//
-// given:
-//
-//	q               number to take log of
+// qilog2 returns the greatest integer of the base 2 log of a number.
+// This is the number such that  1 <= x / 2^qilog2(x) < 2.
+// Examples:  qilog2(8) = 3, qilog2(1.3) = 0, qilog2(1/7) = -3.
 func qilog2(q *Number) int {
-	var c int
-	var tmp2 zvalue
 	if qiszero(q) {
 		mathError("Zero argument for ilog2")
 	}
+	n := zhighbit(q.num)
 	if qisint(q) {
-		return zhighbit(q.num)
+		return n
 	}
-	tmp1 := q.num
-	tmp1 = zabs(tmp1)
-	n := zhighbit(tmp1) - zhighbit(q.den)
-	if n == 0 {
-		c = zrel(tmp1, q.den)
-	} else if n > 0 {
-		tmp2 = zshift(q.den, n)
-		c = zrel(tmp1, tmp2)
+	n -= zhighbit(q.den)
+	num, den := q.num, q.den
+	if n > 0 {
+		den = zshift(den, n)
 	} else {
-		tmp2 = zshift(tmp1, -n)
-		c = zrel(tmp2, q.den)
+		num = zshift(num, -n)
 	}
-	if c < 0 {
+	if zabsrel(num, den) < 0 {
 		n--
 	}
 	return n
 }
 
-// qilog10: Return the greatest integer of the base 10 log of a number.
-// This is the number such that  1 <= x / log10(x) < 10.
+// ilogfrac returns the greatest integer of the log of a fraction, given a
+// function which does that for positive integers.
+func ilogfrac(q *Number, zilog func(zvalue) int) int {
+	num := zabs(q.num)
+	var z zvalue
+	if zrel(num, q.den) > 0 {
+		zquo(num, q.den, &z, 0)
+		return zilog(z)
+	}
+	if zisunit(num) {
+		z = zsub(q.den, one)
+	} else {
+		zquo(q.den, num, &z, 0)
+	}
+	return -zilog(z) - 1
+}
+
+// qilog10 returns the greatest integer of the base 10 log of a number.
+// This is the number such that  1 <= x / 10^qilog10(x) < 10.
 // Examples:  qilog10(100) = 2, qilog10(12.3) = 1, qilog10(.023) = -2.
-//
-// given:
-//
-//	q               number to take log of
 func qilog10(q *Number) int {
-	var n int
-	var tmp2 zvalue
 	if qiszero(q) {
 		mathError("Zero argument for ilog10")
 	}
-	tmp1 := q.num
-	tmp1 = zabs(tmp1)
 	if qisint(q) {
-		return zlog10(tmp1, nil)
+		return zlog10(zabs(q.num), nil)
 	}
-	if zrel(tmp1, q.den) > 0 {
-		zquo(tmp1, q.den, &tmp2, 0)
-		n = zlog10(tmp2, nil)
-		return n
-	}
-	if zisunit(tmp1) {
-		tmp2 = zsub(q.den, one)
-	} else {
-		zquo(q.den, tmp1, &tmp2, 0)
-	}
-	n = -zlog10(tmp2, nil) - 1
-	return n
+	return ilogfrac(q, func(z zvalue) int { return zlog10(z, nil) })
 }
 
-// qilog: Return the integer floor of the logarithm of a number relative to
-// a specified integral base.
+// qilog returns the integer floor of the logarithm of a number relative to
+// a specified integral base, or nil for zero.
 func qilog(q *Number, base zvalue) *Number {
-	var n int
-	var tmp2 zvalue
 	if qiszero(q) {
 		return nil
 	}
@@ -483,23 +375,10 @@ func qilog(q *Number, base zvalue) *Number {
 	if qisint(q) {
 		return itoq(zlog(q.num, base))
 	}
-	tmp1 := q.num
-	tmp1 = zabs(tmp1)
-	if zrel(tmp1, q.den) > 0 {
-		zquo(tmp1, q.den, &tmp2, 0)
-		n = zlog(tmp2, base)
-		return itoq(n)
-	}
-	if zisunit(tmp1) {
-		tmp2 = zsub(q.den, one)
-	} else {
-		zquo(q.den, tmp1, &tmp2, 0)
-	}
-	n = -zlog(tmp2, base) - 1
-	return itoq(n)
+	return itoq(ilogfrac(q, func(z zvalue) int { return zlog(z, base) }))
 }
 
-// qdigits: Return the number of digits in the representation to a specified
+// qdigits returns the number of digits in the representation to a specified
 // base of the integral part of a number.
 //
 // Examples: qdigits(3456,10) = 4, qdigits(-23.45, 10) = 2.
@@ -510,118 +389,86 @@ func qilog(q *Number, base zvalue) *Number {
 //	digits(-1234) == 4      computes with the absolute value only
 //	digits(0) == 1          special case
 //	digits(-0.123) == 1     combination of all of the above
-//
-// given:
-//
-//	q               number to count digits of
 func qdigits(q *Number, base zvalue) int {
-	var temp zvalue
 	if zabsrel(q.num, q.den) < 0 {
 		return 1
 	}
-	if qisint(q) {
-		return 1 + zlog(q.num, base)
+	z := q.num
+	if qisfrac(q) {
+		zquo(q.num, q.den, &z, 2)
 	}
-	zquo(q.num, q.den, &temp, 2)
-	n := 1 + zlog(temp, base)
-	return n
+	return 1 + zlog(z, base)
 }
 
-// qdigit: Return the digit at the specified place in the expansion to specified
-// base of a rational number.  The places specified by dpos are numbered from
-// the "units" place just before the "decimal" point, so that negative
-// dpos indicates the (-dpos)th place to the right of the point.
+// qdigit returns the digit at the specified place in the expansion to
+// specified base of a rational number.  The places specified by dpos are
+// numbered from the "units" place just before the "decimal" point, so that
+// negative dpos indicates the (-dpos)th place to the right of the point.
 // Examples: qdigit(1234.5678, 1, 10) = 3, qdigit(1234.5678, -3, 10) = 7.
-// The signs of the number and the base are ignored.
-func qdigit(q *Number, dpos zvalue, base zvalue) *Number {
-	var N zvalue
-	var D zvalue
-	var K zvalue
-	var A zvalue
-	var B zvalue
-	var C zvalue
-	base = zabs(base)
-	if ziszero(base) || zisunit(base) {
+// The signs of the number and the base are ignored.  The result is nil if the
+// base is invalid.
+func qdigit(q *Number, dpos, base zvalue) *Number {
+	if zisabsleone(base) {
 		return nil
 	}
+	base = zabs(base)
 	if qiszero(q) || (qisint(q) && zisneg(dpos)) || (zge31b(dpos) && !zisneg(dpos)) {
 		return qzero
 	}
-	k := zfacrem(q.num, base, &N)
+
+	// Write q as num / den * base^k with den relatively prime to base.
+	var num zvalue
+	den := q.den
+	k := zfacrem(q.num, base, &num)
 	if k == 0 {
-		k = zgcdrem(q.den, base, &D)
-		if k > 0 {
-			A = zequo(q.den, D)
-			K = itoz(k)
-			B = zpowi(base, K)
-			C = zequo(B, A)
-			N = zmul(C, q.num)
-			k = -k
-		} else {
-			N = q.num
+		num = q.num
+		var rem zvalue
+		if n := zgcdrem(q.den, base, &rem); n > 0 {
+			num = zmul(zequo(zpowi(base, itoz(n)), zequo(q.den, rem)), q.num)
+			den = rem
+			k = -n
 		}
 	}
-	if k >= 0 {
-		D = q.den
-	}
-	K = itoz(k)
-	if zrel(dpos, K) >= 0 {
-		A = zsub(dpos, K)
-		B = zpowi(base, A)
-		A = zmul(D, B)
-		zquo(N, A, &B, 0)
+
+	var res zvalue
+	if places := zsub(dpos, itoz(k)); !zisneg(places) {
+		zquo(num, zmul(den, zpowi(base, places)), &res, 0)
 	} else {
-		if zisunit(D) {
+		if zisunit(den) {
 			return qzero
 		}
-		A = zsub(K, dpos)
-		C = zpowermod(base, A, D)
-		zmod(N, D, &A, 0)
-		B = zmul(C, A)
-		zmod(B, D, &A, 0)
-		zmodinv(D, base, &B)
-		C = zsub(base, B)
-		B = zmul(C, A)
+		var inv zvalue
+		pow := zpowermod(base, zneg(places), den)
+		zmod(num, den, &res, 0)
+		zmod(zmul(pow, res), den, &res, 0)
+		zmodinv(den, base, &inv)
+		res = zmul(zsub(base, inv), res)
 	}
-	zmod(B, base, &A, 0)
-	if ziszero(A) {
+	zmod(res, base, &res, 0)
+	if ziszero(res) {
 		return qzero
 	}
-	if zisone(A) {
+	if zisone(res) {
 		return qone
 	}
-	res := qalloc()
-	res.num = A
-	return res
+	return qzint(res)
 }
 
-// qisset: Return whether or not a bit is set at the specified bit position in a
+// qisset reports whether a bit is set at the specified bit position in a
 // number.  The lowest bit of the integral part of a number is the zeroth
 // bit position.  Negative bit positions indicate bits to the right of the
-// binary decimal point.  Examples: qdigit(17.1, 0) = 1, qdigit(17.1, -1) = 0.
+// binary decimal point.  Examples: qisset(17.1, 0) = 1, qisset(17.1, -1) = 0.
 func qisset(q *Number, n int) bool {
-	var ztmp zvalue
-	var res bool
 	if qiszero(q) || (qisint(q) && n < 0) {
 		return false
 	}
-	if n >= 0 {
-		if qisint(q) {
-			return zisset(q.num, n)
-		}
-		zquo(q.num, q.den, &ztmp, 2)
-		res = zisset(ztmp, n)
-		return res
+	if n < 0 {
+		return zisodd(qint(qscale(q, -n)).num)
 	}
-	qtmp1 := qscale(q, -n)
-	qtmp2 := qint(qtmp1)
-	res = (zword(qtmp2.num, 0) & 0x01) != 0
-	return res
+	return zisset(qint(q).num, n)
 }
 
-// qfact: Compute the factorial of an integer.
-//
-//	q2 = qfact(q1);
+// qfact computes the factorial of an integer.
 func qfact(q *Number) *Number {
 	if qisfrac(q) {
 		mathError("Non-integral factorial")
@@ -629,40 +476,27 @@ func qfact(q *Number) *Number {
 	if qiszero(q) || zisone(q.num) {
 		return qone
 	}
-	r := qalloc()
-	r.num = zfact(q.num)
-	return r
+	return qzint(zfact(q.num))
 }
 
-// qpfact: Compute the product of the primes less than or equal to a number.
-//
-//	q2 = qpfact(q1);
+// qpfact computes the product of the primes less than or equal to a number.
 func qpfact(q *Number) *Number {
 	if qisfrac(q) {
 		mathError("Non-integral factorial")
 	}
-	r := qalloc()
-	r.num = zpfact(q.num)
-	return r
+	return qzint(zpfact(q.num))
 }
 
-// qlcmfact: Compute the lcm of all the numbers less than or equal to a number.
-//
-//	q2 = qlcmfact(q1);
+// qlcmfact computes the lcm of all the numbers less than or equal to a number.
 func qlcmfact(q *Number) *Number {
 	if qisfrac(q) {
 		mathError("Non-integral lcmfact")
 	}
-	r := qalloc()
-	r.num = zlcmfact(q.num)
-	return r
+	return qzint(zlcmfact(q.num))
 }
 
-// qperm: Compute the permutation function  q1 * (q1-1) * ... * (q1-q2+1).
-func qperm(q1 *Number, q2 *Number) *Number {
-	var r *Number
-	var qtmp1 *Number
-	var qtmp2 *Number
+// qperm computes the permutation function  q1 * (q1-1) * ... * (q1-q2+1).
+func qperm(q1, q2 *Number) *Number {
 	if qisfrac(q2) {
 		mathError("Non-integral second arg for permutation")
 	}
@@ -677,46 +511,38 @@ func qperm(q1 *Number, q2 *Number) *Number {
 			return qzero
 		}
 		if qispos(q2) {
-			r = qalloc()
-			r.num = zperm(q1.num, q2.num)
-			return r
+			return qzint(zperm(q1.num, q2.num))
 		}
 	}
 	if zge31b(q2.num) {
 		mathError("Too large arg2 for permutation")
 	}
-	i := qtoi(q2)
-	if i > 0 {
-		r = q1
-		for preDec(&i) > 0 {
-			qtmp1 = qdec(q1)
-			qtmp2 = qmul(r, qtmp1)
-			q1 = qtmp1
-			r = qtmp2
+	n := qtoi(q2)
+	if n > 0 {
+		r := q1
+		for range n - 1 {
+			q1 = qdec(q1)
+			r = qmul(r, q1)
 		}
 		return r
 	}
-	i = -i
-	qtmp1 = qinc(q1)
-	r = qinv(qtmp1)
-	for preDec(&i) > 0 {
-		qtmp2 = qinc(qtmp1)
-		qtmp1 = qqdiv(r, qtmp2)
-		r = qtmp1
-		qtmp1 = qtmp2
+	q1 = qinc(q1)
+	r := qinv(q1)
+	for range -n - 1 {
+		q1 = qinc(q1)
+		r = qqdiv(r, q1)
 	}
 	return r
 }
 
-// qcomb: Compute the combinatorial function  q(q - 1) ...(q - n + 1)/n!
-// n is to be a nonnegative integer
-func qcomb(q *Number, n *Number) *Number {
-	var r *Number
-	var z zvalue
+// qcomb computes the combinatorial function  q(q - 1) ...(q - n + 1)/n!
+// for a nonnegative integer n.  It returns nil if n is too large.
+func qcomb(q, n *Number) *Number {
 	if !qisint(n) || qisneg(n) {
 		mathError("Bad second arg in call to qcomb!")
 	}
 	if qisint(q) {
+		var z zvalue
 		switch zcomb(q.num, n.num, &z) {
 		case 0:
 			return qzero
@@ -728,88 +554,71 @@ func qcomb(q *Number, n *Number) *Number {
 			return q
 		case -2:
 			return nil
-		default:
-			r = qalloc()
-			r.num = z
-			return r
 		}
+		return qzint(z)
 	}
 	if zge31b(n.num) {
 		return nil
 	}
-	i := ztoi(n.num)
-	r = q
-	j := 1
-	for preDec(&i) > 0 {
-		q1 := qdec(q)
-		q = q1
-		q2 := qmul(r, q)
-		r = qdivi(q2, preInc(&j))
+	r := q
+	for j := 2; j <= ztoi(n.num); j++ {
+		q = qdec(q)
+		r = qdivi(qmul(r, q), j)
 	}
 	return r
 }
 
-// qcatalan: Catalan numbers: catalan(n) = comb(2*n, n)/(n+1)
-// To be called only with integer q
+// qcatalan computes the Catalan number comb(2*q, q)/(q+1) of an integer.  It
+// returns nil if q is too large.
 func qcatalan(q *Number) *Number {
 	if qisneg(q) {
 		return qzero
 	}
-	A := qscale(q, 1)
-	B := qcomb(A, q)
-	if B == nil {
+	comb := qcomb(qscale(q, 1), q)
+	if comb == nil {
 		return nil
 	}
-	A = qinc(q)
-	res := qqdiv(B, A)
-	return res
+	return qqdiv(comb, qinc(q))
 }
 
-// qjacobi: Compute the Jacobi function (a / b).
+// qjacobi computes the Jacobi function (a / b).
 // -1 => a is not quadratic residue mod b
 // 1 => b is composite, or a is quad residue of b
 // 0 => b is even or b < 0
-func qjacobi(q1 *Number, q2 *Number) *Number {
+func qjacobi(q1, q2 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integral arguments for jacobi")
 	}
 	return itoq(zjacobi(q1.num, q2.num))
 }
 
-// qfib: Compute the Fibonacci number F(n).
+// qfib computes the Fibonacci number F(q).
 func qfib(q *Number) *Number {
 	if qisfrac(q) {
 		mathError("Non-integral Fibonacci number")
 	}
-	r := qalloc()
-	r.num = zfib(q.num)
-	return r
+	return qzint(zfib(q.num))
 }
 
-// qtrunc: Truncate a number to the specified number of decimal places.
-func qtrunc(q1 *Number, q2 *Number) *Number {
+// qtrunc truncates a number to the specified number of decimal places.
+func qtrunc(q1, q2 *Number) *Number {
 	if qisfrac(q2) || !zistiny(q2.num) {
 		mathError("Bad number of places for qtrunc")
 	}
-	places := qtoi(q2)
-	e := qtenpow(-places)
-	r := qmappr(q1, e, 2)
-	return r
+	return qmappr(q1, qtenpow(-qtoi(q2)), 2)
 }
 
-// qbtrunc: Truncate a number to the specified number of binary places.
+// qbtrunc truncates a number to the specified number of binary places.
 // Specifying zero places makes the result identical to qint.
-func qbtrunc(q1 *Number, q2 *Number) *Number {
+func qbtrunc(q1, q2 *Number) *Number {
 	if qisfrac(q2) || !zistiny(q2.num) {
 		mathError("Bad number of places for qtrunc")
 	}
-	places := qtoi(q2)
-	e := qbitvalue(-places)
-	r := qmappr(q1, e, 2)
-	return r
+	return qmappr(q1, qbitvalue(-qtoi(q2)), 2)
 }
 
-// qbround: Round a number to a specified number of binary places.
+// qbround rounds a number to a specified number of binary places, or of
+// significant bits if rnd & 32 is nonzero.
 func qbround(q *Number, places int, rnd int) *Number {
 	if qiszero(q) {
 		return qzero
@@ -817,12 +626,11 @@ func qbround(q *Number, places int, rnd int) *Number {
 	if rnd&32 != 0 {
 		places -= qilog2(q) + 1
 	}
-	e := qbitvalue(-places)
-	r := qmappr(q, e, rnd&31)
-	return r
+	return qmappr(q, qbitvalue(-places), rnd&31)
 }
 
-// qround: Round a number to a specified number of decimal digits.
+// qround rounds a number to a specified number of decimal places, or of
+// significant digits if rnd & 32 is nonzero.
 func qround(q *Number, places int, rnd int) *Number {
 	if qiszero(q) {
 		return qzero
@@ -830,334 +638,214 @@ func qround(q *Number, places int, rnd int) *Number {
 	if rnd&32 != 0 {
 		places -= qilog10(q) + 1
 	}
-	e := qtenpow(-places)
-	r := qmappr(q, e, rnd&31)
-	return r
+	return qmappr(q, qtenpow(-places), rnd&31)
 }
 
-// qmappr: Approximate a number to nearest multiple of a given number.  Whether
-// rounding is down, up, etc. is determined by rnd.
-func qmappr(q *Number, e *Number, rnd int) *Number {
-	var mul zvalue
+// qmappr approximates a number by a multiple of e.  Whether rounding is down,
+// up, etc. is determined by rnd.
+func qmappr(q, e *Number, rnd int) *Number {
 	if qiszero(e) {
 		return q
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	tmp1 := zmul(q.num, e.den)
-	tmp2 := zmul(q.den, e.num)
-	zquo(tmp1, tmp2, &mul, rnd)
+	var mul zvalue
+	zquo(zmul(q.num, e.den), zmul(q.den, e.num), &mul, rnd)
 	if ziszero(mul) {
 		return qzero
 	}
-	r := qalloc()
-	tmp1, r.den = zreduce(mul, e.den)
-	r.num = zmul(tmp1, e.num)
-	return r
+	num, den := zreduce(mul, e.den)
+	return &Number{zmul(num, e.num), den}
 }
 
-// qcfappr: Determine the smallest-denominator rational number in the interval of
-// length abs(epsilon) (< 1) with center or one end at q, or to determine
-// the number nearest above or nearest below q with denominator
-// not exceeding abs(epsilon).
+// qcfappr determines the smallest-denominator rational number in the interval
+// of length abs(epsilon) (< 1) with center or one end at q, or, if
+// abs(epsilon) >= 1, the number nearest above or nearest below q with
+// denominator not exceeding abs(epsilon).
 // Whether the approximation is nearest above or nearest below is
 // determined by rnd and the signs of epsilon and q.
-func qcfappr(q *Number, epsilon *Number, rnd int) *Number {
-	var epsilon1 *Number
-	var num zvalue
-	var rem zvalue
-	var quot zvalue
-	var tmp1 zvalue
-	var tmp2 zvalue
-	var denbnd zvalue
-	var f zvalue
-	var g zvalue
-	var k zvalue
-	var s int
-	useold := false
+func qcfappr(q, epsilon *Number, rnd int) *Number {
 	if qiszero(epsilon) || qisint(q) {
 		return q
 	}
-	esign := zisneg(epsilon.num)
-	etemp := *epsilon
-	etemp.num = zabs(etemp.num)
-	bnddencase := zrel(etemp.num, etemp.den) >= 0
+	esign := qisneg(epsilon)
+	bnddencase := zabsrel(epsilon.num, epsilon.den) >= 0
+	var denbnd, f, g zvalue
 	if bnddencase {
-		zquo(etemp.num, etemp.den, &denbnd, 0)
+		zquo(zabs(epsilon.num), epsilon.den, &denbnd, 0)
 		if zrel(q.den, denbnd) <= 0 {
 			return q
 		}
 	} else {
 		if rnd&16 != 0 {
-			epsilon1 = qscale(epsilon, -1)
-		} else {
-			epsilon1 = epsilon
+			epsilon = qscale(epsilon, -1)
 		}
-		tmp1, g = zreduce(q.den, epsilon1.den)
-		f = zmul(epsilon1.num, tmp1)
-		f = zabs(f)
+		f, g = zreduce(q.den, epsilon.den)
+		f = zabs(zmul(epsilon.num, f))
 	}
-	if rnd&16 != 0 && !zistwo(q.den) {
-		s = 0
-	} else {
+
+	// s is the side of q on which the current convergent has to be: above
+	// if it is positive, below if negative, any if zero.
+	s := 0
+	if rnd&16 == 0 || zistwo(q.den) {
+		s = 1
 		if esign {
-			s = -1
-		} else {
-			s = 1
+			s = -s
 		}
 		if rnd&1 != 0 {
 			s = -s
 		}
-		if rnd&2 != 0 && b2i(zisneg(q.num))^b2i(esign) != 0 {
+		if rnd&2 != 0 && qisneg(q) != esign {
 			s = -s
 		}
 		if rnd&4 != 0 && esign {
 			s = -s
 		}
 	}
-	var oldnum zvalue
-	oldnum = one
-	var oldden zvalue
-	oldden = zero
-	oldrem := zcopy(q.den)
+
+	// Compute the convergents num/den of the continued fraction of q.
+	oldnum, oldden, oldrem := one, zero, q.den
+	den := one
+	var num, rem, err, bound zvalue
 	zdiv(q.num, q.den, &num, &rem, 0)
-	var zden zvalue
-	zden = one
 	for {
 		if !bnddencase {
-			tmp1 = zmul(f, zden)
-			tmp2 = zmul(g, rem)
-			if ziszero(rem) || (s >= 0 && zrel(tmp1, tmp2) >= 0) {
+			bound = zmul(f, den)
+			err = zmul(g, rem)
+			if ziszero(rem) || (s >= 0 && zrel(bound, err) >= 0) {
 				break
 			}
 		}
-		zdiv(oldrem, rem, &quot, &tmp1, 0)
-		oldrem = rem
-		rem = tmp1
-		tmp1 = zmul(quot, zden)
-		tmp2 = zadd(tmp1, oldden)
-		oldden = zden
-		zden = tmp2
-		tmp1 = zmul(quot, num)
-		tmp2 = zadd(tmp1, oldnum)
-		oldnum = num
-		num = tmp2
-		if bnddencase {
-			if zrel(zden, denbnd) >= 0 {
-				break
-			}
+		var quot, newrem zvalue
+		zdiv(oldrem, rem, &quot, &newrem, 0)
+		oldrem, rem = rem, newrem
+		oldden, den = den, zadd(zmul(quot, den), oldden)
+		oldnum, num = num, zadd(zmul(quot, num), oldnum)
+		if bnddencase && zrel(den, denbnd) >= 0 {
+			break
 		}
 		s = -s
 	}
+
+	// Go back by k times the previous convergent.
+	var k zvalue
 	if bnddencase {
 		if s > 0 {
-			useold = true
-		} else {
-			tmp1 = zsub(zden, denbnd)
-			zquo(tmp1, oldden, &k, 1)
+			return &Number{oldnum, oldden}
 		}
+		zquo(zsub(den, denbnd), oldden, &k, 1)
 	} else {
 		if s < 0 {
 			return q
 		}
-		tmp3 := zsub(tmp1, tmp2)
-		tmp1 = zmul(f, oldden)
-		tmp2 = zmul(g, oldrem)
-		tmp4 := zadd(tmp1, tmp2)
-		zquo(tmp3, tmp4, &k, 0)
+		zquo(zsub(bound, err), zadd(zmul(f, oldden), zmul(g, oldrem)), &k, 0)
 	}
-	if !useold && !ziszero(k) {
-		tmp1 = zmul(k, oldnum)
-		tmp2 = zsub(num, tmp1)
-		num = tmp2
-		tmp1 = zmul(k, oldden)
-		tmp2 = zsub(zden, tmp1)
-		zden = tmp2
+	if !ziszero(k) {
+		num = zsub(num, zmul(k, oldnum))
+		den = zsub(den, zmul(k, oldden))
 	}
 	if bnddencase && s == 0 {
-		tmp1 = zmul(k, oldrem)
-		tmp2 = zadd(rem, tmp1)
-		rem = tmp2
-		tmp1 = zmul(rem, oldden)
-		tmp2 = zmul(zden, oldrem)
-		useold = zrel(tmp1, tmp2) >= 0
+		rem = zadd(rem, zmul(k, oldrem))
+		if zrel(zmul(rem, oldden), zmul(den, oldrem)) >= 0 {
+			return &Number{oldnum, oldden}
+		}
 	}
-	res := qalloc()
-	if useold {
-		res.num = oldnum
-		res.den = oldden
-		return res
-	}
-	res.num = num
-	res.den = zden
-	return res
+	return &Number{num, den}
 }
 
-// qcfsim: Calculate the nearest-above, or nearest-below, or nearest, number
-// with denominator less than the given number, the choice between
+// qcfsim calculates the nearest-above, or nearest-below, or nearest, number
+// with denominator less than that of the given number, the choice between
 // possibilities being determined by the parameter rnd.
 func qcfsim(q *Number, rnd int) *Number {
-	var res *Number
-	var tmp1 zvalue
-	var tmp2 zvalue
-	var den1 zvalue
-	var s int
 	if qiszero(q) && rnd&26 != 0 {
 		return qzero
 	}
+	var above bool
 	if rnd&24 != 0 {
-		s = b2i(zisneg(q.num))
+		above = qisneg(q)
 	} else {
-		s = rnd & 1
-		if rnd&2 != 0 {
-			s ^= b2i(zisneg(q.num))
-		}
+		above = (rnd&1 != 0) != (rnd&2 != 0 && qisneg(q))
 	}
 	if qisint(q) {
 		if rnd&8 != 0 && rnd&16 == 0 {
 			return qzero
 		}
-		if s != 0 {
+		if above {
 			return qinc(q)
 		}
 		return qdec(q)
 	}
 	if zistwo(q.den) {
 		if rnd&16 != 0 {
-			s ^= 1
+			above = !above
 		}
-		if s != 0 {
-			tmp1 = zadd(q.num, one)
-		} else {
-			tmp1 = zsub(q.num, one)
+		if above {
+			return qzint(zshift(zadd(q.num, one), -1))
 		}
-		res = qalloc()
-		res.num = zshift(tmp1, -1)
-		return res
+		return qzint(zshift(zsub(q.num, one), -1))
 	}
-	if s != 0 {
-		s = 1
-	} else {
-		s = -1
-	}
+	var den zvalue
+	zmodinv(q.num, q.den, &den)
+	den2 := zsub(q.den, den)
 	if rnd&24 != 0 {
-		s = 0
+		above = (zrel(den, den2) < 0) != (rnd&16 == 0)
 	}
-	res = qalloc()
-	zmodinv(q.num, q.den, &den1)
-	if s >= 0 {
-		den2 := zsub(q.den, den1)
-		if s > 0 || (b2i(zrel(den1, den2) < 0))^b2i(rnd&16 == 0) != 0 {
-			res.den = den2
-			tmp1 = zmul(den2, q.num)
-			tmp2 = zadd(tmp1, one)
-			res.num = zequo(tmp2, q.den)
-			return res
-		}
+	if above {
+		return &Number{zequo(zadd(zmul(den2, q.num), one), q.den), den2}
 	}
-	res.den = den1
-	tmp1 = zmul(den1, q.num)
-	tmp2 = zsub(tmp1, one)
-	res.num = zequo(tmp2, q.den)
-	return res
+	return &Number{zequo(zsub(zmul(den, q.num), one), q.den), den}
 }
 
-// qnear: Return an indication on whether or not two fractions are approximately
-// equal within the specified epsilon. Returns negative if the absolute value
-// of the difference between the two numbers is less than epsilon, zero if
-// the difference is equal to epsilon, and positive if the difference is
-// greater than epsilon.
-func qnear(q1 *Number, q2 *Number, epsilon *Number) int {
-	var qtemp Number
-	etemp := *epsilon
-	etemp.num = zabs(etemp.num)
-	if q1 == q2 {
-		if qiszero(epsilon) {
-			return 0
-		}
-		return -1
-	}
+// qnear compares the distance of two numbers with abs(epsilon).  The result
+// is negative if it is less than epsilon, zero if it is equal to epsilon, and
+// positive if it is greater than epsilon.
+func qnear(q1, q2, epsilon *Number) int {
 	if qiszero(epsilon) {
 		return b2i(qcmp(q1, q2))
 	}
-	if qiszero(q2) {
-		qtemp = *q1
-		qtemp.num = zabs(qtemp.num)
-		return qrel(&qtemp, &etemp)
-	}
-	if qiszero(q1) {
-		qtemp = *q2
-		qtemp.num = zabs(qtemp.num)
-		return qrel(&qtemp, &etemp)
-	}
-	qq := qsub(q1, q2)
-	qtemp = *qq
-	qtemp.num = zabs(qtemp.num)
-	res := qrel(&qtemp, &etemp)
-	return res
+	return qrel(qqabs(qsub(q1, q2)), qqabs(epsilon))
 }
 
-// qgcd: Compute the gcd (greatest common divisor) of two numbers.
-//
-//	q3 = qgcd(q1, q2);
-func qgcd(q1 *Number, q2 *Number) *Number {
-	var q *Number
-	if q1 == q2 {
+// qgcd computes the greatest common divisor of two numbers.
+func qgcd(q1, q2 *Number) *Number {
+	switch {
+	case q1 == q2:
 		return qqabs(q1)
-	}
-	if qisfrac(q1) || qisfrac(q2) {
-		q = qalloc()
-		q.num = zgcd(q1.num, q2.num)
-		q.den = zlcm(q1.den, q2.den)
-		return q
-	}
-	if qiszero(q1) {
+	case qisfrac(q1) || qisfrac(q2):
+		return &Number{zgcd(q1.num, q2.num), zlcm(q1.den, q2.den)}
+	case qiszero(q1):
 		return qqabs(q2)
-	}
-	if qiszero(q2) {
+	case qiszero(q2):
 		return qqabs(q1)
-	}
-	if qisunit(q1) || qisunit(q2) {
-		return qone
 	}
 	z := zgcd(q1.num, q2.num)
 	if zisunit(z) {
 		return qone
 	}
-	q = qalloc()
-	q.num = z
-	return q
+	return qzint(z)
 }
 
-// qlcm: Compute the lcm (least common multiple) of two numbers.
-//
-//	q3 = qlcm(q1, q2);
-func qlcm(q1 *Number, q2 *Number) *Number {
-	if qiszero(q1) || qiszero(q2) {
+// qlcm computes the least common multiple of two numbers.
+func qlcm(q1, q2 *Number) *Number {
+	switch {
+	case qiszero(q1) || qiszero(q2):
 		return qzero
-	}
-	if q1 == q2 {
+	case q1 == q2 || qisunit(q2):
 		return qqabs(q1)
-	}
-	if qisunit(q1) {
+	case qisunit(q1):
 		return qqabs(q2)
 	}
-	if qisunit(q2) {
-		return qqabs(q1)
-	}
-	q := qalloc()
-	q.num = zlcm(q1.num, q2.num)
+	q := qzint(zlcm(q1.num, q2.num))
 	if qisfrac(q1) || qisfrac(q2) {
 		q.den = zgcd(q1.den, q2.den)
 	}
 	return q
 }
 
-// qfacrem: Remove all occurrences of the specified factor from a number.
-// Returned number is always positive or zero.
-func qfacrem(q1 *Number, q2 *Number) *Number {
-	var tmp zvalue
+// qfacrem removes all occurrences of the specified factor from a number.
+// The returned number is always positive or zero.
+func qfacrem(q1, q2 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integers for factor removal")
 	}
@@ -1167,22 +855,20 @@ func qfacrem(q1 *Number, q2 *Number) *Number {
 	if qiszero(q1) {
 		return qzero
 	}
-	count := zfacrem(q1.num, q2.num, &tmp)
-	if zisunit(tmp) {
+	var rem zvalue
+	count := zfacrem(q1.num, q2.num, &rem)
+	if zisunit(rem) {
 		return qone
 	}
 	if count == 0 && !qisneg(q1) {
 		return q1
 	}
-	r := qalloc()
-	r.num = tmp
-	return r
+	return qzint(rem)
 }
 
-// qgcdrem: Divide one number by the gcd of it with another number repeatedly until
-// the number is relatively prime.
-func qgcdrem(q1 *Number, q2 *Number) *Number {
-	var tmp zvalue
+// qgcdrem divides one number by the gcd of it with another number repeatedly
+// until the number is relatively prime.
+func qgcdrem(q1, q2 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integers for gcdrem")
 	}
@@ -1192,94 +878,84 @@ func qgcdrem(q1 *Number, q2 *Number) *Number {
 	if qiszero(q1) {
 		return qzero
 	}
-	if zgcdrem(q1.num, q2.num, &tmp) == 0 {
+	var rem zvalue
+	if zgcdrem(q1.num, q2.num, &rem) == 0 {
 		return qqabs(q1)
 	}
-	if zisunit(tmp) {
+	if zisunit(rem) {
 		return qone
 	}
-	if b2i(zcmp(q1.num, tmp)) == 0 {
+	if !zcmp(q1.num, rem) {
 		return q1
 	}
-	r := qalloc()
-	r.num = tmp
-	return r
+	return qzint(rem)
 }
 
-// qlowfactor: Return the lowest prime factor of a number.
-// Search is conducted for the specified number of primes.
-// Returns one if no factor was found.
-func qlowfactor(q1 *Number, q2 *Number) *Number {
+// qlowfactor returns the lowest prime factor of a number.
+// The search is conducted for the specified number of primes.
+// It returns one if no factor was found.
+func qlowfactor(q1, q2 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integers for lowfactor")
 	}
-	count := uint64(ztoi(q2.num))
-	if count > PIX_32B {
+	count := ztoi(q2.num)
+	if count < 0 || count > PIX_32B {
 		mathError("lowfactor count is too large")
 	}
-	return utoq(zlowfactor(q1.num, int(count)))
+	return utoq(zlowfactor(q1.num, count))
 }
 
-// qdecplaces: Return the number of places after the decimal point needed to exactly
-// represent the specified number as a real number.  Integers return zero,
-// and non-terminating decimals return minus one.  Examples:
+// qdecplaces returns the number of places after the decimal point needed to
+// exactly represent the specified number as a real number.  Integers return
+// zero, and non-terminating decimals return minus one.  Examples:
 // qdecplaces(1.23) = 2, qdecplaces(3) = 0, qdecplaces(1/7) = -1.
 func qdecplaces(q *Number) int {
-	var tmp zvalue
 	if qisint(q) {
 		return 0
 	}
-	five := itoz(5)
-	fivepow := zfacrem(q.den, five, &tmp)
-	if !zisonebit(tmp) {
+	var rem zvalue
+	fivepow := zfacrem(q.den, itoz(5), &rem)
+	if !zisonebit(rem) {
 		return -1
 	}
-	twopow := zlowbit(tmp)
-	if twopow < fivepow {
-		twopow = fivepow
-	}
-	return twopow
+	return max(zlowbit(rem), fivepow)
 }
 
-// qplaces: Return, if possible, the minimum number of places after the decimal
-// point needed to exactly represent q with the specified base.
+// qplaces returns, if possible, the minimum number of places after the
+// decimal point needed to exactly represent q with the specified base.
 // Integers return 0 and numbers with non-terminating expansions -1.
-// Returns -2 if base inadmissible
+// It returns -2 if the base is inadmissible.
 func qplaces(q *Number, base zvalue) int {
-	var tmp zvalue
-	if zrel(base, itoz(10)) == 0 {
+	switch {
+	case !zcmp(base, ten):
 		return qdecplaces(q)
-	}
-	if ziszero(base) || zisunit(base) {
+	case zisabsleone(base):
 		return -2
-	}
-	if qisint(q) {
+	case qisint(q):
 		return 0
-	}
-	if zisonebit(base) {
+	case zisonebit(base):
 		if !zisonebit(q.den) {
 			return -1
 		}
 		return 1 + (zlowbit(q.den)-1)/zlowbit(base)
 	}
-	count := zgcdrem(q.den, base, &tmp)
-	if count == 0 {
+	var rem zvalue
+	count := zgcdrem(q.den, base, &rem)
+	if count == 0 || !zisunit(rem) {
 		return -1
-	}
-	if !zisunit(tmp) {
-		count = -1
 	}
 	return count
 }
 
-// qprimetest: Perform a probabilistic primality test (algorithm P in Knuth).
-// Returns false if definitely not prime, or true if probably prime.
+// qprimetest performs a probabilistic primality test (algorithm P in Knuth).
+// It returns false if q1 is definitely not prime, or true if it is probably
+// prime.
 //
 // The absolute value of the 2nd arg determines how many times
 // to check for primality.  If 2nd arg < 0, then the trivial
 // check is omitted.  The 3rd arg determines how tests to
 // initially skip.
-func qprimetest(q1 *Number, q2 *Number, q3 *Number) bool {
+func qprimetest(q1, q2, q3 *Number) bool {
 	if qisfrac(q1) || qisfrac(q2) || qisfrac(q3) {
 		mathError("Bad arguments for ptest")
 	}
@@ -1289,33 +965,17 @@ func qprimetest(q1 *Number, q2 *Number, q3 *Number) bool {
 	return zprimetest(q1.num, ztoi(q2.num), q3.num)
 }
 
-// qispowerof2: test if a number is an integer power of 2
-//
-// given:
-//
-//	q       value to check if it is a power of 2
-//	qlog2   when q is an integer power of 2 (return true), set to log base 2 of q
-//	        when q is NOT an integer power of 2 (return false), *qlog2 is not set
-//
-// returns:
-//
-//	true    q is a power of 2
-//	false   q is not a power of 2
-func qispowerof2(q *Number, qlog2 **Number) bool {
+// qispowerof2 returns the base 2 logarithm of q if q is an integer power of
+// 2, and reports whether it is.
+func qispowerof2(q *Number) (*Number, bool) {
 	var log2 uint64
-	if qiszero(q) || qisneg(q) {
-		return false
+	switch {
+	case !qispos(q):
+		return nil, false
+	case qisint(q) && zispowerof2(q.num, &log2):
+		return utoq(log2), true
+	case qisreciprocal(q) && zispowerof2(q.den, &log2):
+		return qneg(utoq(log2)), true
 	}
-	if qisint(q) {
-		if zispowerof2(q.num, &log2) {
-			*qlog2 = utoq(log2)
-			return true
-		}
-	} else if qisreciprocal(q) {
-		if zispowerof2(q.den, &log2) {
-			*qlog2 = qneg(utoq(log2))
-			return true
-		}
-	}
-	return false
+	return nil, false
 }

@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"strings"
@@ -72,7 +73,7 @@ func pageFile(stream *File) {
 			line = append(line, byte(c))
 		}
 		if c == '\n' || c == EOF && len(line) > 0 {
-			if !(len(line) >= 2 && line[0] == '#' && line[1] == '#') {
+			if !bytes.HasPrefix(line, []byte("##")) {
 				text.Write(line)
 			}
 			line = line[:0]

@@ -1,5 +1,10 @@
 package calc
 
+import (
+	"cmp"
+	"slices"
+)
+
 // Matrices.  Elements are stored in row-major order in mTable.
 
 // matalloc returns a matrix with room for size elements, all null.
@@ -34,13 +39,13 @@ func matbounds(m1, m2 *Matrix, op string) *Matrix {
 	}
 	res := matalloc(m1.mSize)
 	res.mDim = m1.mDim
-	for dim := 0; dim < m1.mDim; dim++ {
+	for dim := range m1.mDim {
 		min1, max1 := m1.mMin[dim], m1.mMax[dim]
 		min2, max2 := m2.mMin[dim], m2.mMax[dim]
 		if min1 != 0 && min2 != 0 && min1 != min2 || max1-min1 != max2-min2 {
 			mathError("Incompatible matrix bounds for %s", op)
 		}
-		res.mMin[dim] = tern(min1 != 0, min1, min2)
+		res.mMin[dim] = cmp.Or(min1, min2)
 		res.mMax[dim] = res.mMin[dim] + (max1 - min1)
 	}
 	return res
@@ -99,8 +104,8 @@ func matmul(m1, m2 *Matrix) *Matrix {
 		rows := m1.mMax[0] - m1.mMin[0] + 1
 		max2 := m2.mMax[1] - m2.mMin[1] + 1
 		k := 0
-		for i1 := 0; i1 < rows; i1++ {
-			for i2 := 0; i2 < max2; i2++ {
+		for i1 := range rows {
+			for range max2 {
 				mulvalue(&m1.mTable[i1], &m2.mTable[k], &res.mTable[k])
 				k++
 			}
@@ -115,8 +120,8 @@ func matmul(m1, m2 *Matrix) *Matrix {
 		rows := m1.mMax[0] - m1.mMin[0] + 1
 		max1 := m1.mMax[1] - m1.mMin[1] + 1
 		k := 0
-		for i1 := 0; i1 < rows; i1++ {
-			for i2 := 0; i2 < max1; i2++ {
+		for range rows {
+			for i2 := range max1 {
 				mulvalue(&m1.mTable[k], &m2.mTable[i2], &res.mTable[k])
 				k++
 			}
@@ -136,19 +141,25 @@ func matmul(m1, m2 *Matrix) *Matrix {
 	res.mDim = 2
 	res.mMin[0], res.mMax[0] = m1.mMin[0], m1.mMax[0]
 	res.mMin[1], res.mMax[1] = m2.mMin[1], m2.mMax[1]
-	for i1 := 0; i1 < max1; i1++ {
-		for i2 := 0; i2 < max2; i2++ {
-			var sum Value
-			for index := 0; index < maxindex; index++ {
-				var tmp1, tmp2 Value
-				mulvalue(&m1.mTable[i1*maxindex+index], &m2.mTable[i2+index*max2], &tmp1)
-				addvalue(&sum, &tmp1, &tmp2)
-				sum = tmp2
-			}
-			res.mTable[i1*max2+i2] = sum
+	for i1 := range max1 {
+		for i2 := range max2 {
+			res.mTable[i1*max2+i2] = matrowcol(m1.mTable[i1*maxindex:], m2.mTable[i2:], maxindex, max2)
 		}
 	}
 	return res
+}
+
+// matrowcol returns the product of a row, whose n elements follow one
+// another, and a column, whose elements are stride apart.
+func matrowcol(row, col []Value, n, stride int) Value {
+	var sum Value
+	for i := range n {
+		var tmp1, tmp2 Value
+		mulvalue(&row[i], &col[i*stride], &tmp1)
+		addvalue(&sum, &tmp1, &tmp2)
+		sum = tmp2
+	}
+	return sum
 }
 
 // matsquare squares a matrix.
@@ -166,16 +177,9 @@ func matsquare(m *Matrix) *Matrix {
 	res := matalloc(n * n)
 	res.mDim = 2
 	res.mMin, res.mMax = m.mMin, m.mMax
-	for i1 := 0; i1 < n; i1++ {
-		for i2 := 0; i2 < n; i2++ {
-			var sum Value
-			for index := 0; index < n; index++ {
-				var tmp1, tmp2 Value
-				mulvalue(&m.mTable[i1*n+index], &m.mTable[i2+index*n], &tmp1)
-				addvalue(&sum, &tmp1, &tmp2)
-				sum = tmp2
-			}
-			res.mTable[i1*n+i2] = sum
+	for i1 := range n {
+		for i2 := range n {
+			res.mTable[i1*n+i2] = matrowcol(m.mTable[i1*n:], m.mTable[i2:], n, n)
 		}
 	}
 	return res
@@ -270,8 +274,7 @@ func matscale(m *Matrix, n int) *Matrix {
 	if n == 0 {
 		return matcopy(m)
 	}
-	temp := Value{vType: V_NUM}
-	temp.setNum(itoq(n))
+	temp := numValue(itoq(n))
 	return matmap(m, func(v, r *Value) { scalevalue(v, &temp, r) })
 }
 
@@ -279,8 +282,7 @@ func matshift(m *Matrix, n int) *Matrix {
 	if n == 0 {
 		return matcopy(m)
 	}
-	temp := Value{vType: V_NUM}
-	temp.setNum(itoq(n))
+	temp := numValue(itoq(n))
 	return matmap(m, func(v, r *Value) { shiftvalue(v, &temp, false, r) })
 }
 
@@ -339,8 +341,8 @@ func mattrans(m *Matrix) *Matrix {
 	rows := m.mMax[1] - m.mMin[1] + 1
 	cols := m.mMax[0] - m.mMin[0] + 1
 	k := 0
-	for row := 0; row < rows; row++ {
-		for col := 0; col < cols; col++ {
+	for row := range rows {
+		for col := range cols {
 			copyvalue(&m.mTable[row+col*rows], &res.mTable[k])
 			k++
 		}
@@ -377,7 +379,7 @@ func matindex(mp *Matrix, create bool, dim int, indices []*Value) *Value {
 			mathError("Indexing a %dd matrix as a %dd matrix", mp.mDim, dim)
 		}
 		offset := 0
-		for i := 0; i < mp.mDim; i++ {
+		for i := range mp.mDim {
 			ip := indices[k]
 			if ip.vType != V_NUM {
 				mathError("Non-numeric index for matrix")
@@ -414,8 +416,7 @@ func matindices(mp *Matrix, index int) *List {
 	lp := listalloc()
 	for j := mp.mDim - 1; j >= 0; j-- {
 		d := mp.mMax[j] - mp.mMin[j] + 1
-		val := Value{vType: V_NUM}
-		val.setNum(itoq(index%d + mp.mMin[j]))
+		val := numValue(itoq(index%d + mp.mMin[j]))
 		insertlistfirst(lp, &val)
 		index /= d
 	}
@@ -459,7 +460,6 @@ func matfill(m *Matrix, v1, v2 *Value) {
 	copyvalue(v1, &temp1)
 	if m.mDim != 2 || v2 == nil {
 		for i := range m.mSize {
-			freevalue(&m.mTable[i])
 			copyvalue(&temp1, &m.mTable[i])
 		}
 		return
@@ -468,9 +468,8 @@ func matfill(m *Matrix, v1, v2 *Value) {
 	rows := m.mMax[0] - m.mMin[0] + 1
 	cols := m.mMax[1] - m.mMin[1] + 1
 	k := 0
-	for i := 0; i < rows; i++ {
-		for j := 0; j < cols; j++ {
-			freevalue(&m.mTable[k])
+	for i := range rows {
+		for j := range cols {
 			if i == j {
 				copyvalue(&temp2, &m.mTable[k])
 			} else {
@@ -485,10 +484,13 @@ func matfill(m *Matrix, v1, v2 *Value) {
 func setident(res *Matrix) {
 	rows := res.mMax[0] - res.mMin[0] + 1
 	k := 0
-	for row := 0; row < rows; row++ {
-		for col := 0; col < rows; col++ {
-			res.mTable[k] = Value{vType: V_NUM}
-			res.mTable[k].setNum(tern(row == col, qone, qzero))
+	for row := range rows {
+		for col := range rows {
+			if row == col {
+				res.mTable[k] = numValue(qone)
+			} else {
+				res.mTable[k] = numValue(qzero)
+			}
 			k++
 		}
 	}
@@ -522,7 +524,7 @@ func matinv(m *Matrix) *Matrix {
 	setident(res)
 	rows := m.mMax[0] - m.mMin[0] + 1
 	m = matcopy(m)
-	for cur := 0; cur < rows; cur++ {
+	for cur := range rows {
 		row := cur
 		for !testvalue(&m.mTable[row*rows+cur]) {
 			row++
@@ -547,7 +549,7 @@ func matinv(m *Matrix) *Matrix {
 			matsubrow(res, row, cur, &tmpval)
 		}
 	}
-	for row := 0; row < rows; row++ {
+	for row := range rows {
 		val := &m.mTable[row*(rows+1)]
 		if val.vType != V_NUM || !qisone(val.vNum()) {
 			var mulval Value
@@ -561,15 +563,15 @@ func matinv(m *Matrix) *Matrix {
 // matdet returns the determinant of a square matrix, computed by
 // fraction-free elimination.
 func matdet(m *Matrix) Value {
-	var tmp1, tmp2, tmp3 Value
+	var res Value
 	if m.mDim < 2 {
-		copyvalue(&m.mTable[0], &tmp1)
+		copyvalue(&m.mTable[0], &res)
 		for i := 1; i < m.mSize; i++ {
-			tmp2 = Value{}
-			mulvalue(&tmp1, &m.mTable[i], &tmp2)
-			tmp1 = tmp2
+			var tmp Value
+			mulvalue(&res, &m.mTable[i], &tmp)
+			res = tmp
 		}
-		return tmp1
+		return res
 	}
 	if m.mDim != 2 {
 		return errorValue(E_DET_2)
@@ -588,9 +590,7 @@ func matdet(m *Matrix) Value {
 		for !testvalue(&t[val]) {
 			i--
 			if i <= 0 {
-				tmp1 = Value{vType: V_NUM}
-				tmp1.setNum(qzero)
-				return tmp1
+				return numValue(qzero)
 			}
 			val += n
 		}
@@ -605,11 +605,11 @@ func matdet(m *Matrix) Value {
 			val += n
 			for j := 1; j < k; j++ {
 				vv := &t[val+j]
-				tmp1, tmp2, tmp3 = Value{}, Value{}, Value{}
+				var tmp1, tmp2, tmp3 Value
 				mulvalue(&t[pivot], vv, &tmp1)
 				mulvalue(&t[val], &t[pivot+j], &tmp2)
 				subvalue(&tmp1, &tmp2, &tmp3)
-				freevalue(vv)
+				*vv = Value{}
 				if k < n {
 					divvalue(&tmp3, &t[div], vv)
 				} else {
@@ -620,13 +620,12 @@ func matdet(m *Matrix) Value {
 		div = pivot
 		pivot += n + 1
 	}
-	tmp1 = Value{}
 	if neg {
-		negvalue(&t[div], &tmp1)
+		negvalue(&t[div], &res)
 	} else {
-		copyvalue(&t[div], &tmp1)
+		copyvalue(&t[div], &res)
 	}
-	return tmp1
+	return res
 }
 
 func matswaprow(m *Matrix, r1, r2 int) {
@@ -634,7 +633,7 @@ func matswaprow(m *Matrix, r1, r2 int) {
 		return
 	}
 	rows := m.mMax[0] - m.mMin[0] + 1
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		m.mTable[r1*rows+i], m.mTable[r2*rows+i] = m.mTable[r2*rows+i], m.mTable[r1*rows+i]
 	}
 }
@@ -642,7 +641,7 @@ func matswaprow(m *Matrix, r1, r2 int) {
 // matsubrow subtracts mulval times row baserow from row oprow.
 func matsubrow(m *Matrix, oprow, baserow int, mulval *Value) {
 	entries := m.mMax[0] - m.mMin[0] + 1
-	for i := 0; i < entries; i++ {
+	for i := range entries {
 		vop := &m.mTable[oprow*entries+i]
 		var tmp1, tmp2 Value
 		mulvalue(&m.mTable[baserow*entries+i], mulval, &tmp1)
@@ -653,7 +652,7 @@ func matsubrow(m *Matrix, oprow, baserow int, mulval *Value) {
 
 func matmulrow(m *Matrix, row int, mulval *Value) {
 	rows := m.mMax[0] - m.mMin[0] + 1
-	for i := 0; i < rows; i++ {
+	for i := range rows {
 		val := &m.mTable[row*rows+i]
 		var tmp Value
 		mulvalue(val, mulval, &tmp)
@@ -662,17 +661,11 @@ func matmulrow(m *Matrix, row int, mulval *Value) {
 }
 
 // matcopy returns a copy of a matrix.
-func matcopy(m *Matrix) *Matrix {
-	res := matheader(m)
-	for i := range m.mSize {
-		copyvalue(&m.mTable[i], &res.mTable[i])
-	}
-	return res
-}
+func matcopy(m *Matrix) *Matrix { return matmap(m, copyvalue) }
 
 // mattest reports whether a matrix has a nonzero element.
 func mattest(m *Matrix) bool {
-	for i := range m.mSize {
+	for i := range m.mTable {
 		if testvalue(&m.mTable[i]) {
 			return true
 		}
@@ -700,7 +693,7 @@ func matcmp(m1, m2 *Matrix) bool {
 	if m1.mDim != m2.mDim || m1.mSize != m2.mSize {
 		return true
 	}
-	for i := 0; i < m1.mDim; i++ {
+	for i := range m1.mDim {
 		if m1.mMax[i]-m1.mMin[i] != m2.mMax[i]-m2.mMin[i] {
 			return true
 		}
@@ -713,87 +706,49 @@ func matcmp(m1, m2 *Matrix) bool {
 	return false
 }
 
-func matreverse(m *Matrix) {
-	for p, q := 0, m.mSize-1; q > p; p, q = p+1, q-1 {
-		m.mTable[p], m.mTable[q] = m.mTable[q], m.mTable[p]
-	}
-}
+func matreverse(m *Matrix) { slices.Reverse(m.mTable) }
 
 // matsort sorts the elements of a matrix with the same merge sort as C
-// calc, so that equal elements end up in the same order.
+// calc, so that equal elements end up in the same order and a user function
+// precedes sees the same comparisons.  S and ln hold the start and the length
+// of each sorted run.
 func matsort(m *Matrix) {
 	const LONG_BITS = 64
 	if m.mSize <= 0 {
 		mathError("Invalid matrix size for matsort")
 	}
 	t := m.mTable
-	buf := make([]Value, m.mSize)
+	buf := make([]Value, 0, m.mSize)
 	var S, ln [LONG_BITS]int
-	next, end := 0, m.mSize
-	k := 0
-	for ; next >= 0 && k < LONG_BITS; k++ {
+	next, k := 0, 0
+	for ; next < m.mSize && k < LONG_BITS; k++ {
 		S[k] = next
-		next++
 		ln[k] = 1
-		if next == end {
-			next = -1
-		}
-		for k > 0 && (next < 0 || ln[k] >= ln[k-1]) {
-			j := ln[k]
-			b := S[k]
+		next++
+		for k > 0 && (next == m.mSize || ln[k] >= ln[k-1]) {
+			// Merge the last run, t[b:bEnd], into the one before it,
+			// t[a:aEnd].
+			b, bEnd := S[k], S[k]+ln[k]
 			k--
-			i := ln[k]
-			a := S[k]
-			ln[k] += j
-			p := 0
-			if precvalue(&t[b], &t[a]) {
-				for {
-					buf[p] = t[b]
-					p++
+			a, aEnd := S[k], S[k]+ln[k]
+			ln[k] += ln[k+1]
+			buf = buf[:0]
+			fromB := precvalue(&t[b], &t[a])
+			for a < aEnd && b < bEnd {
+				if fromB {
+					buf = append(buf, t[b])
 					b++
-					j--
-					if !(j > 0 && precvalue(&t[b], &t[a])) {
-						break
-					}
-				}
-				if j == 0 {
-					copy(buf[p:p+i], t[a:a+i])
-					copy(t[S[k]:S[k]+ln[k]], buf[:ln[k]])
-					continue
-				}
-			}
-			for {
-				for {
-					buf[p] = t[a]
-					p++
+				} else {
+					buf = append(buf, t[a])
 					a++
-					i--
-					if !(i > 0 && !precvalue(&t[b], &t[a])) {
-						break
-					}
 				}
-				if i == 0 {
-					break
-				}
-				for {
-					buf[p] = t[b]
-					p++
-					b++
-					j--
-					if !(j > 0 && precvalue(&t[b], &t[a])) {
-						break
-					}
-				}
-				if j == 0 {
-					break
+				if a < aEnd && b < bEnd {
+					fromB = precvalue(&t[b], &t[a])
 				}
 			}
-			if i == 0 {
-				copy(t[S[k]:S[k]+p], buf[:p])
-			} else if j == 0 {
-				copy(buf[p:p+i], t[a:a+i])
-				copy(t[S[k]:S[k]+ln[k]], buf[:ln[k]])
-			}
+			// What is left of the second run is in place already.
+			buf = append(buf, t[a:aEnd]...)
+			copy(t[S[k]:], buf)
 		}
 	}
 	if k >= LONG_BITS {
@@ -813,35 +768,28 @@ func matrandperm(m *Matrix) {
 
 // matisident reports whether a matrix is an identity matrix.
 func matisident(m *Matrix) bool {
-	t := m.mTable
+	stride := 1 // distance of the elements that must be 1
 	switch m.mDim {
-	case 0:
-		return t[0].vType == V_NUM && qisone(t[0].vNum())
-	case 1:
-		for k := 0; k <= m.mMax[0]-m.mMin[0]; k++ {
-			if t[k].vType != V_NUM || !qisone(t[k].vNum()) {
-				return false
-			}
+	case 0, 1:
+	case 2:
+		if m.mMax[0]-m.mMin[0] != m.mMax[1]-m.mMin[1] {
+			return false
 		}
-		return true
-	}
-	if m.mDim != 2 || m.mMax[0]-m.mMin[0] != m.mMax[1]-m.mMin[1] {
+		stride = m.mMax[1] - m.mMin[1] + 2
+	default:
 		return false
 	}
-	k := 0
-	for row := m.mMin[0]; row <= m.mMax[0]; row++ {
-		for col := m.mMin[0]; col <= m.mMax[0]; col++ {
-			if t[k].vType != V_NUM {
+	for k := range m.mTable {
+		v := &m.mTable[k]
+		if v.vType != V_NUM {
+			return false
+		}
+		if k%stride == 0 {
+			if !qisone(v.vNum()) {
 				return false
 			}
-			if row == col {
-				if !qisone(t[k].vNum()) {
-					return false
-				}
-			} else if !qiszero(t[k].vNum()) {
-				return false
-			}
-			k++
+		} else if !qiszero(v.vNum()) {
+			return false
 		}
 	}
 	return true
@@ -856,45 +804,39 @@ func matprint(m *Matrix, maxPrint int) {
 		sizes[i] = fullsize
 		fullsize *= m.mMax[i] - m.mMin[i] + 1
 	}
-	msg := tern(maxPrint > 0, "\nmat [", "mat [")
-	if dim != 0 {
-		for i := 0; i < dim; i++ {
-			if m.mMin[i] != 0 {
-				mathFmt("%s%d:%d", msg, m.mMin[i], m.mMax[i])
-			} else {
-				mathFmt("%s%d", msg, m.mMax[i]+1)
-			}
-			msg = ","
-		}
-	} else {
-		mathStr("mat [")
+	if maxPrint > 0 && dim > 0 {
+		mathStr("\n")
 	}
-	if maxPrint > fullsize {
-		maxPrint = fullsize
+	mathStr("mat [")
+	sep := ""
+	for i := range dim {
+		if m.mMin[i] != 0 {
+			mathFmt("%s%d:%d", sep, m.mMin[i], m.mMax[i])
+		} else {
+			mathFmt("%s%d", sep, m.mMax[i]+1)
+		}
+		sep = ","
 	}
 	count := 0
-	for index := 0; index < fullsize; index++ {
-		vp := &m.mTable[index]
+	for i := range m.mTable {
+		vp := &m.mTable[i]
 		if vp.vType != V_NUM || !qiszero(vp.vNum()) {
 			count++
 		}
 	}
-	mathFmt("] (%d element%s, %d nonzero)", fullsize, tern(fullsize == 1, "", "s"), count)
+	mathFmt("] (%d element%s, %d nonzero)", fullsize, pluralSuffix(fullsize), count)
 	if maxPrint <= 0 {
 		return
 	}
 	mathStr(":\n")
-	for index := 0; index < maxPrint; index++ {
-		msg = "  ["
+	for index := range min(maxPrint, fullsize) {
+		mathStr("  [")
 		j := index
-		if dim != 0 {
-			for i := 0; i < dim; i++ {
-				mathFmt("%s%d", msg, m.mMin[i]+j/sizes[i])
-				j %= sizes[i]
-				msg = ","
-			}
-		} else {
-			mathStr(msg)
+		sep = ""
+		for i := range dim {
+			mathFmt("%s%d", sep, m.mMin[i]+j/sizes[i])
+			j %= sizes[i]
+			sep = ","
 		}
 		mathStr("] = ")
 		printvalue(&m.mTable[index], PRINT_SHORT|PRINT_UNAMBIG)

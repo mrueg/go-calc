@@ -9,7 +9,7 @@ type customFunc struct {
 	desc    string
 	minargs int
 	maxargs int
-	fn      func(name string, count int, vals []*Value) Value
+	fn      func(name string, vals []*Value) Value
 }
 
 // cust lists the custom functions; filled in by custtbl.go.
@@ -19,18 +19,19 @@ var cust []customFunc
 const E_CUSTOM_ERROR = E_NO_C_ARG
 
 // custom calls a custom function by name.
-func custom(name string, count int, vals []*Value) Value {
+func custom(name string, vals []*Value) Value {
 	for i := range cust {
 		p := &cust[i]
-		if name == p.name {
-			if count < p.minargs {
-				mathError("Too few arguments for custom function \"%s\"", p.name)
-			}
-			if count > p.maxargs {
-				mathError("Too many arguments for custom function \"%s\"", p.name)
-			}
-			return p.fn(name, count, vals)
+		if name != p.name {
+			continue
 		}
+		if len(vals) < p.minargs {
+			mathError("Too few arguments for custom function \"%s\"", p.name)
+		}
+		if len(vals) > p.maxargs {
+			mathError("Too many arguments for custom function \"%s\"", p.name)
+		}
+		return p.fn(name, vals)
 	}
 	return errorValue(E_UNK_CUSTOM)
 }

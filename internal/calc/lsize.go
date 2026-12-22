@@ -1,44 +1,27 @@
 package calc
 
-// elmCount: return information about the number of elements
-//
-// Return information about the number of elements or part of
-// a value.  This is what the size() builtin returns with the
-// exception of the V_FILE type.  To get V_FILE size length,
-// the getsize(vp->v_file, &len) should be called directly.
-//
-// This is not the sizeof, see lsizeof() for that information.
-//
-// given:
-//
-//	vp      pointer to a value
-//
-// return:
-//
-//	number of elements
+// elmCount returns the number of elements or parts of a value, as the size
+// builtin does.  For the length of an open file call getsize instead.
 func elmCount(vp *Value) int {
-	var result int
 	switch vp.vType {
 	case V_NULL, V_INT, V_ADDR, V_OCTET:
-		result = 0
+		return 0
 	case V_MAT:
-		result = vp.vMat().mSize
+		return vp.vMat().mSize
 	case V_LIST:
-		result = vp.vList().lCount
+		return vp.vList().lCount
 	case V_ASSOC:
-		result = vp.vAssoc().aCount
+		return vp.vAssoc().aCount
 	case V_OBJ:
-		result = vp.vObj().oActions.oaCount
+		return vp.vObj().oActions.oaCount
 	case V_STR:
-		result = int(uint64(len(vp.vStr().sStr)))
+		return len(vp.vStr().sStr)
 	case V_BLOCK:
-		result = vp.vBlock().datalen
+		return vp.vBlock().datalen
 	case V_NBLOCK:
-		result = vp.vNblock().blk.datalen
-	default:
-		result = b2i(vp.vType > 0)
+		return vp.vNblock().blk.datalen
 	}
-	return result
+	return b2i(vp.vType > 0)
 }
 
 // Sizes of the C data structures on a 64-bit system, which the sizeof and
@@ -62,6 +45,7 @@ const (
 	sizeofHash          = 176
 	sizeofBlock         = 24
 	sizeofNblock        = 24
+	sizeofFileid        = 8
 	sizeofFileio        = 56
 	sizeofHalf          = 4
 	sizeofHUnion        = 96
@@ -96,10 +80,10 @@ func memqsize(q *Number) uint64 { return sizeofNumber + memzsize(q.num) + memzsi
 
 // lsizeof returns the storage of the data of a value.
 func lsizeof(vp *Value) uint64 {
-	var s uint64
 	if vp.vType <= 0 {
 		return 0
 	}
+	var s uint64
 	switch vp.vType {
 	case V_INT, V_ADDR, V_OCTET:
 	case V_NUM:
@@ -129,7 +113,7 @@ func lsizeof(vp *Value) uint64 {
 			s += lsizeof(&o.oTable[i])
 		}
 	case V_FILE:
-		s = sizeofFileio
+		s = sizeofFileid
 	case V_RAND:
 		s = sizeofRand
 	case V_RANDOM:
@@ -192,7 +176,7 @@ func memsize(vp *Value) uint64 {
 			s += memsize(&o.oTable[i])
 		}
 	case V_FILE:
-		s = sizeofFileio
+		s = sizeofFileid
 	case V_RAND:
 		s = sizeofRand
 	case V_RANDOM:

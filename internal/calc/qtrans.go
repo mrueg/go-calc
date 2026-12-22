@@ -1,104 +1,68 @@
 package calc
 
-// qsincos: Evaluate and store in specified locations the sin and cos of a given
-// number to accuracy corresponding to a specified number of binary digits.
-func qsincos(q *Number, bitnum int, vs **Number, vc **Number) {
-	var t int
-	var X zvalue
-	var ztmp1 zvalue
-	var ztmp2 zvalue
-	qtmp1 := qqabs(q)
-	h := qilog2(qtmp1)
-	k := bitnum + h + 1
-	if k < 0 {
-		(*vs) = qzero
-		(*vc) = qone
-		return
-	}
+import "math/bits"
+
+// halvings returns the number of times an argument is halved before its
+// Taylor series is summed.  k is the number of bits wanted in the result
+// relative to the argument, of which h is the base 2 log.
+func halvings(k, h int) int {
 	s := k
 	if k != 0 {
-		for {
-			t = s
-			s = (s + (k / s)) / 2
-			if !(t > s) {
-				break
-			}
+		for t := s + 1; t > s; {
+			t, s = s, (s+k/s)/2
 		}
 	}
-	s++
-	if s < -h {
-		s = -h
-	}
-	n := h + s
-	m := bitnum + n
-	for s > 0 {
-		s >>= 1
-		m++
-	}
-	qtmp1 = qscale(q, m-n)
-	zquo(qtmp1.num, qtmp1.den, &X, conf.triground)
-	if ziszero(X) {
-		(*vs) = qzero
-		(*vc) = qone
-		return
-	}
-	cossum := zbitvalue(m)
-	sinsum := zcopy(X)
-	mul := zcopy(X)
-	d := 1
-	for {
-		X = zsetsign(X, !zisneg(X))
-		ztmp1 = zmul(X, mul)
-		ztmp2 = zshift(ztmp1, -m)
-		zdivi(ztmp2, preInc(&d), &X)
-		if ziszero(X) {
-			break
-		}
-		ztmp1 = zadd(cossum, X)
-		cossum = ztmp1
-		ztmp1 = zmul(X, mul)
-		ztmp2 = zshift(ztmp1, -m)
-		zdivi(ztmp2, preInc(&d), &X)
-		if ziszero(X) {
-			break
-		}
-		ztmp1 = zadd(sinsum, X)
-		sinsum = ztmp1
-	}
-	for postDec(&n) > 0 {
-		ztmp1 = zsquare(cossum)
-		ztmp2 = zsquare(sinsum)
-		ztmp3 := zsub(ztmp1, ztmp2)
-		ztmp1 = zmul(cossum, sinsum)
-		cossum = zshift(ztmp3, -m)
-		sinsum = zshift(ztmp1, 1-m)
-	}
-	h = zlowbit(cossum)
-	qtmp1 = qalloc()
-	if m > h {
-		qtmp1.num = zshift(cossum, -h)
-		qtmp1.den = zbitvalue(m - h)
-	} else {
-		qtmp1.num = zshift(cossum, -m)
-	}
-	(*vc) = qtmp1
-	h = zlowbit(sinsum)
-	qtmp2 := qalloc()
-	if m > h {
-		qtmp2.num = zshift(sinsum, -h)
-		qtmp2.den = zbitvalue(m - h)
-	} else {
-		qtmp2.num = zshift(sinsum, -m)
-	}
-	(*vs) = qtmp2
-	return
+	return max(s+1, -h)
 }
 
-// qcos: Calculate the cosine of a number to a near multiple of epsilon.
-// This calls qsincos() and discards the value of sin.
-func qcos(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// dyadic returns z * 2^-m in lowest terms.
+func dyadic(z zvalue, m int) *Number {
+	if k := zlowbit(z); m > k {
+		return &Number{zshift(z, -k), zbitvalue(m - k)}
+	}
+	return qzint(zshift(z, -m))
+}
+
+// qsincos evaluates the sine and cosine of a number to an accuracy
+// corresponding to a specified number of binary digits.
+func qsincos(q *Number, bitnum int) (sin, cos *Number) {
+	h := qilog2(q)
+	k := bitnum + h + 1
+	if k < 0 {
+		return qzero, qone
+	}
+	s := halvings(k, h)
+	n := h + s
+	m := bitnum + n + bits.Len(uint(s)) // with guard bits
+	x := qscale(q, m-n)
+	var term zvalue
+	zquo(x.num, x.den, &term, conf.triground)
+	if ziszero(term) {
+		return qzero, qone
+	}
+	mul := term
+	cossum, sinsum := zbitvalue(m), term
+	for d := 2; ; d += 2 {
+		zdivi(zshift(zmul(zneg(term), mul), -m), d, &term)
+		if ziszero(term) {
+			break
+		}
+		cossum = zadd(cossum, term)
+		zdivi(zshift(zmul(term, mul), -m), d+1, &term)
+		if ziszero(term) {
+			break
+		}
+		sinsum = zadd(sinsum, term)
+	}
+	for ; n > 0; n-- {
+		cossum, sinsum = zshift(zsub(zsquare(cossum), zsquare(sinsum)), -m),
+			zshift(zmul(cossum, sinsum), 1-m)
+	}
+	return dyadic(sinsum, m), dyadic(cossum, m)
+}
+
+// qcos calculates the cosine of a number to a near multiple of epsilon.
+func qcos(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for cosine")
 	}
@@ -109,15 +73,12 @@ func qcos(q *Number, epsilon *Number) *Number {
 	if n < 0 {
 		return qzero
 	}
-	qsincos(q, n+2, &sin, &cos)
-	res := qmappr(cos, epsilon, conf.triground)
-	return res
+	_, cos := qsincos(q, n+2)
+	return qmappr(cos, epsilon, conf.triground)
 }
 
-// qsin: This calls qsincos() and discards the value of cos.
-func qsin(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// qsin calculates the sine of a number to a near multiple of epsilon.
+func qsin(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for sine")
 	}
@@ -125,195 +86,116 @@ func qsin(q *Number, epsilon *Number) *Number {
 	if qiszero(q) || n < 0 {
 		return qzero
 	}
-	qsincos(q, n+2, &sin, &cos)
-	res := qmappr(sin, epsilon, conf.triground)
-	return res
+	sin, _ := qsincos(q, n+2)
+	return qmappr(sin, epsilon, conf.triground)
 }
 
-// qtan: Calculate the tangent function.
-func qtan(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// sincosDivisor evaluates the sine and cosine of a number with enough digits
+// to divide by the sine, if bySin is set, or else by the cosine, with an error
+// of about epsilon.  k is the first guess for the number of leading zero bits
+// of the divisor.
+func sincosDivisor(q, epsilon *Number, k int, bySin bool) (sin, cos *Number) {
+	n := qilog2(epsilon)
+	if k < 0 {
+		k = max(n/2, 0)
+	}
+	k += 4
+	for {
+		sin, cos = qsincos(q, 2*k-n)
+		div := cos
+		if bySin {
+			div = sin
+		}
+		if qiszero(div) {
+			k = 2*k - n + 4
+			continue
+		}
+		m := -qilog2(div)
+		if m < k {
+			return sin, cos
+		}
+		k = m + 1
+	}
+}
+
+// qtan calculates the tangent function.
+func qtan(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for tangent")
 	}
 	if qiszero(q) {
 		return q
 	}
-	n := qilog2(epsilon)
-	var k int
-	if n > 0 {
-		k = 4 + (n / 2)
-	} else {
-		k = 4
-	}
-	for {
-		qsincos(q, (2*k)-n, &sin, &cos)
-		if qiszero(cos) {
-			k = (2 * k) - n + 4
-			continue
-		}
-		m := -qilog2(cos)
-		if m < k {
-			break
-		}
-		k = m + 1
-	}
-	tan := qqdiv(sin, cos)
-	res := qmappr(tan, epsilon, conf.triground)
-	return res
+	sin, cos := sincosDivisor(q, epsilon, -1, false)
+	return qmappr(qqdiv(sin, cos), epsilon, conf.triground)
 }
 
-// qcot: Calculate the cotangent function.
-func qcot(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// qcot calculates the cotangent function.
+func qcot(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for cotangent")
 	}
 	if qiszero(q) {
 		mathError("Zero argument for cotangent")
 	}
-	k := -qilog2(q)
-	n := qilog2(epsilon)
-	if k < 0 {
-		if n > 0 {
-			k = n / 2
-		} else {
-			k = 0
-		}
-	}
-	k += 4
-	for {
-		qsincos(q, (2*k)-n, &sin, &cos)
-		if qiszero(sin) {
-			k = (2 * k) - n + 4
-			continue
-		}
-		m := -qilog2(sin)
-		if m < k {
-			break
-		}
-		k = m + 1
-	}
-	cot := qqdiv(cos, sin)
-	res := qmappr(cot, epsilon, conf.triground)
-	return res
+	sin, cos := sincosDivisor(q, epsilon, -qilog2(q), true)
+	return qmappr(qqdiv(cos, sin), epsilon, conf.triground)
 }
 
-// qsec: Calculate the secant function.
-func qsec(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// qsec calculates the secant function.
+func qsec(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for secant")
 	}
 	if qiszero(q) {
 		return qone
 	}
-	n := qilog2(epsilon)
-	var k int
-	if n > 0 {
-		k = 4 + (n / 2)
-	} else {
-		k = 4
-	}
-	for {
-		qsincos(q, (2*k)-n, &sin, &cos)
-		if qiszero(cos) {
-			k = (2 * k) - n + 4
-			continue
-		}
-		m := -qilog2(cos)
-		if m < k {
-			break
-		}
-		k = m + 1
-	}
-	sec := qinv(cos)
-	res := qmappr(sec, epsilon, conf.triground)
-	return res
+	_, cos := sincosDivisor(q, epsilon, -1, false)
+	return qmappr(qinv(cos), epsilon, conf.triground)
 }
 
-// qcsc: Calculate the cosecant function.
-func qcsc(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// qcsc calculates the cosecant function.
+func qcsc(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for cosecant")
 	}
 	if qiszero(q) {
 		mathError("Zero argument for cosecant")
 	}
-	k := -qilog2(q)
-	n := qilog2(epsilon)
-	if k < 0 {
-		if n > 0 {
-			k = n / 2
-		} else {
-			k = 0
-		}
-	}
-	k += 4
-	for {
-		qsincos(q, (2*k)-n, &sin, &cos)
-		if qiszero(sin) {
-			k = (2 * k) - n + 4
-			continue
-		}
-		m := -qilog2(sin)
-		if m < k {
-			break
-		}
-		k = m + 1
-	}
-	csc := qinv(sin)
-	res := qmappr(csc, epsilon, conf.triground)
-	return res
+	sin, _ := sincosDivisor(q, epsilon, -qilog2(q), true)
+	return qmappr(qinv(sin), epsilon, conf.triground)
 }
 
-// qasin: Calculate the arcsine function.
+// qasin calculates the arcsine function, or nil if abs(q) > 1.
 // The result is in the range -pi/2 to pi/2.
-func qasin(q *Number, epsilon *Number) *Number {
-	var qtmp1 *Number
-	var qtmp2 *Number
-	var epsilon1 *Number
+func qasin(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for asin")
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	ztmp := q.num
-	neg := zisneg(ztmp)
-	ztmp = zabs(ztmp)
-	r := zrel(ztmp, q.den)
+	r := zabsrel(q.num, q.den)
 	if r > 0 {
 		return nil
 	}
+	var res *Number
 	if r == 0 {
-		epsilon1 = qscale(epsilon, 1)
-		qtmp2 = qpi(epsilon1)
-		qtmp1 = qscale(qtmp2, -1)
+		res = qscale(qpi(qscale(epsilon, 1)), -1)
 	} else {
-		epsilon1 = qscale(epsilon, -2)
-		qtmp1 = qalloc()
-		qtmp1.num = zsquare(q.num)
-		ztmp = zsquare(q.den)
-		qtmp1.den = zsub(ztmp, qtmp1.num)
-		qtmp2 = qsqrt(qtmp1, epsilon1, conf.triground)
-		qtmp1 = qatan(qtmp2, epsilon)
+		num := zsquare(q.num)
+		tan2 := &Number{num, zsub(zsquare(q.den), num)}
+		res = qatan(qsqrt(tan2, qscale(epsilon, -2), conf.triground), epsilon)
 	}
-	if neg {
-		qtmp2 = qneg(qtmp1)
-		return qtmp2
+	if qisneg(q) {
+		return qneg(res)
 	}
-	return qtmp1
+	return res
 }
 
-// qacos: Calculate the acos function.
+// qacos calculates the arccosine function, or nil if abs(q) > 1.
 // The result is in the range 0 to pi.
-func qacos(q *Number, epsilon *Number) *Number {
+func qacos(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for acos")
 	}
@@ -323,173 +205,112 @@ func qacos(q *Number, epsilon *Number) *Number {
 	if qisnegone(q) {
 		return qpi(epsilon)
 	}
-	z := q.num
-	z = zabs(z)
-	if zrel(z, q.den) > 0 {
+	if zabsrel(q.num, q.den) > 0 {
 		return nil
 	}
-	epsilon1 := qscale(epsilon, -3)
-	q1 := qalloc()
-	q1.num = zsub(q.den, q.num)
-	q1.den = zadd(q.den, q.num)
-	q2 := qsqrt(q1, epsilon1, conf.triground)
-	epsilon1 = qscale(epsilon, -1)
-	q1 = qatan(q2, epsilon1)
-	q2 = qscale(q1, 1)
-	return q2
+	tan2 := &Number{zsub(q.den, q.num), zadd(q.den, q.num)}
+	tan := qsqrt(tan2, qscale(epsilon, -3), conf.triground)
+	return qscale(qatan(tan, qscale(epsilon, -1)), 1)
 }
 
-// qatan: Calculate the arctangent function to the nearest or next to nearest
-// multiple of epsilon.  Algorithm uses
+// qatan calculates the arctangent function to the nearest or next to nearest
+// multiple of epsilon.  The algorithm uses
 //
 //	atan(x) = 2 * atan(x/(1 + sqrt(1+x^2)))
 //
 // to reduce x to a small value and then
 //
 //	atan(x) = x - x^3/3 + ...
-func qatan(q *Number, epsilon *Number) *Number {
-	var X zvalue
-	var term zvalue
-	var ztmp1 zvalue
-	var sign bool
+func qatan(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for arctangent")
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	m := 12 - qilog2(epsilon)
-	if m < 8 {
-		m = 8
+	const reductions = 4
+	m := max(12-qilog2(epsilon), 8)
+	x := qscale(q, m)
+	var pow zvalue
+	zquo(x.num, x.den, &pow, conf.triground)
+	unit := zbitvalue(m)
+	unit2 := zsquare(unit)
+	for i := 0; i < reductions && !ziszero(pow); i++ {
+		var root zvalue
+		zsqrt(zadd(zsquare(pow), unit2), &root, conf.triground)
+		zquo(zshift(pow, m), zadd(root, unit), &pow, conf.triground)
 	}
-	qtmp := qscale(q, m)
-	zquo(qtmp.num, qtmp.den, &X, conf.triground)
-	D := zbitvalue(m)
-	DD := zsquare(D)
-	i := 4
-	for postDec(&i) > 0 && !ziszero(X) {
-		ztmp1 = zsquare(X)
-		ztmp2 := zadd(ztmp1, DD)
-		zsqrt(ztmp2, &ztmp1, conf.triground)
-		ztmp2 = zadd(ztmp1, D)
-		ztmp1 = zshift(X, m)
-		zquo(ztmp1, ztmp2, &X, conf.triground)
-	}
-	if ziszero(X) {
+	if ziszero(pow) {
 		return qzero
 	}
-	sum := zcopy(X)
-	ztmp1 = zsquare(X)
-	mul := zshift(ztmp1, -m)
-	var d uint64
-	d = 3
-	sign = !zisneg(X)
-	for {
+	sum := pow
+	mul := zshift(zsquare(pow), -m)
+	neg := !zisneg(pow)
+	for d := 3; ; d += 2 {
 		if d > BASE {
 			mathError("Too many terms required for atan")
 		}
-		ztmp1 = zmul(X, mul)
-		X = zshift(ztmp1, -m)
-		zdivi(X, int(d), &term)
+		var term zvalue
+		pow = zshift(zmul(pow, mul), -m)
+		zdivi(pow, d, &term)
 		if ziszero(term) {
 			break
 		}
-		term = zsetsign(term, sign)
-		ztmp1 = zadd(sum, term)
-		sum = ztmp1
-		sign = !sign
-		d += 2
+		sum = zadd(sum, zsetsign(term, neg))
+		neg = !neg
 	}
-	qtmp = qalloc()
-	k := zlowbit(sum)
-	if k != 0 {
-		qtmp.num = zshift(sum, -k)
-	} else {
-		qtmp.num = sum
-	}
-	qtmp.den = zbitvalue((m - 4) - k)
-	res := qmappr(qtmp, epsilon, conf.triground)
-	return res
+	return qmappr(dyadic(sum, m-reductions), epsilon, conf.triground)
 }
 
-// qasec: Inverse secant function
-func qasec(q *Number, epsilon *Number) *Number {
-	tmp := qinv(q)
-	res := qacos(tmp, epsilon)
-	return res
-}
+// qasec calculates the inverse secant function, or nil if abs(q) < 1.
+func qasec(q, epsilon *Number) *Number { return qacos(qinv(q), epsilon) }
 
-// qacsc: Inverse cosecant function
-func qacsc(q *Number, epsilon *Number) *Number {
-	tmp := qinv(q)
-	res := qasin(tmp, epsilon)
-	return res
-}
+// qacsc calculates the inverse cosecant function, or nil if abs(q) < 1.
+func qacsc(q, epsilon *Number) *Number { return qasin(qinv(q), epsilon) }
 
-// qacot: Inverse cotangent function
-func qacot(q *Number, epsilon *Number) *Number {
-	var tmp1 *Number
-	var tmp2 *Number
-	var epsilon1 *Number
+// qacot calculates the inverse cotangent function.
+func qacot(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon for acot")
 	}
 	if qiszero(q) {
-		epsilon1 = qscale(epsilon, 1)
-		tmp1 = qpi(epsilon1)
-		tmp2 = qscale(tmp1, -1)
-		return tmp2
+		return qscale(qpi(qscale(epsilon, 1)), -1)
 	}
-	tmp1 = qinv(q)
 	if !qisneg(q) {
-		tmp2 = qatan(tmp1, epsilon)
-		return tmp2
+		return qatan(qinv(q), epsilon)
 	}
-	epsilon1 = qscale(epsilon, -2)
-	tmp2 = qatan(tmp1, epsilon1)
-	tmp1 = qpi(epsilon1)
-	tmp3 := qqadd(tmp1, tmp2)
-	tmp1 = qmappr(tmp3, epsilon, conf.triground)
-	return tmp1
+	epsilon1 := qscale(epsilon, -2)
+	atan := qatan(qinv(q), epsilon1)
+	return qmappr(qqadd(qpi(epsilon1), atan), epsilon, conf.triground)
 }
 
-// qatan2: Calculate the angle which is determined by the point (x,y).
+// qatan2 calculates the angle which is determined by the point (x,y).
 // This is the same as atan(y/x) for positive x, but is continuous
 // except for y = 0, x <= 0.  By convention, y is the first argument.
 // For all x, y, -pi < atan2 <= pi.  For example, qatan2(1, -1) = 3/4 * pi.
-func qatan2(qy *Number, qx *Number, epsilon *Number) *Number {
-	var tmp1 *Number
-	var tmp2 *Number
+func qatan2(qy, qx, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for atan2")
 	}
-	if qiszero(qy) && qiszero(qx) {
+	if qiszero(qy) {
+		if qisneg(qx) {
+			return qpi(epsilon)
+		}
 		return qzero
 	}
-	if qiszero(qy) && qisneg(qx) {
-		return qpi(epsilon)
+	if qispos(qx) {
+		return qatan(qqdiv(qy, qx), epsilon)
 	}
-	if !qisneg(qx) && !qiszero(qx) {
-		if qiszero(qy) {
-			return qzero
-		}
-		tmp1 = qqdiv(qy, qx)
-		tmp2 = qatan(tmp1, epsilon)
-		return tmp2
+	rnd := 24
+	if qisneg(qy) {
+		rnd |= 64
 	}
-	epsilon2 := qscale(epsilon, -4)
-	tmp1 = qqdiv(qx, qy)
-	tmp2 = qsquare(tmp1)
-	tmp3 := qqadd(tmp2, qone)
-	tmp2 = qsqrt(tmp3, epsilon2, 24|(b2i(zisneg(qy.num))*64))
-	tmp3 = qsub(tmp2, tmp1)
-	epsilon2 = qscale(epsilon, -1)
-	tmp1 = qatan(tmp3, epsilon2)
-	tmp2 = qscale(tmp1, 1)
-	return tmp2
+	cot := qqdiv(qx, qy)
+	csc := qsqrt(qqadd(qsquare(cot), qone), qscale(epsilon, -4), rnd)
+	return qscale(qatan(qsub(csc, cot), qscale(epsilon, -1)), 1)
 }
 
-// qpi: Calculate the value of pi to within the required epsilon.
+// qpi calculates the value of pi to within the required epsilon.
 // This uses the following formula which only needs integer calculations
 // except for the final operation:
 //
@@ -502,196 +323,135 @@ func qatan2(qy *Number, qx *Number, epsilon *Number) *Number {
 //
 //	comb(2*(N+1), N+1) = 2 * comb(2 * N, N) * (2 * N + 1) / N.
 func qpi(epsilon *Number) *Number {
-	var tmp1 zvalue
-	var qtmp Number
-	var t int
 	if qiszero(epsilon) {
 		mathError("zero epsilon value for pi")
 	}
-	if pivalue[LAST_PI_EPSILON] != nil && pivalue[LAST_PI_VALUE] != nil && epsilon == pivalue[LAST_PI_EPSILON] {
+	if epsilon == pivalue[LAST_PI_EPSILON] {
 		return pivalue[LAST_PI_VALUE]
 	}
-	bits := -qilog2(epsilon) + 4
-	if bits < 4 {
-		bits = 4
-	}
-	var comb zvalue
-	comb = one
+	precision := max(-qilog2(epsilon)+4, 4)
+	comb := one
 	sum := itoz(5)
-	N := 0
 	shift := 4
-	for {
-		t = 1 + (preInc(&N) & 0x1)
-		zdivi(comb, N/(3-t), &tmp1)
-		comb = zmuli(tmp1, t*(2*N-1))
-		tmp1 = zsquare(comb)
-		tmp2 := zmul(comb, tmp1)
-		tmp1 = zmuli(tmp2, (42*N)+5)
-		tmp2 = zshift(sum, 12)
-		sum = zadd(tmp1, tmp2)
-		t = zhighbit(tmp1)
+	for n := 1; ; n++ {
+		t := 1 + n&1
+		zdivi(comb, n/(3-t), &comb)
+		comb = zmuli(comb, t*(2*n-1))
+		term := zmuli(zmul(comb, zsquare(comb)), 42*n+5)
+		sum = zadd(term, zshift(sum, 12))
 		shift += 12
-		if !((shift - t) < bits) {
+		if shift-zhighbit(term) >= precision {
 			break
 		}
 	}
-	qtmp.num = one
-	qtmp.den = sum
-	t1 := qscale(&qtmp, shift)
-	r := qmappr(t1, epsilon, conf.triground)
+	r := qmappr(qscale(&Number{one, sum}, shift), epsilon, conf.triground)
 	pivalue[LAST_PI_EPSILON] = epsilon
 	pivalue[LAST_PI_VALUE] = r
 	return r
 }
 
-// qpidiv180: calculate pi / 180
-//
-// This function returns pi/180 as used to covert between radians and degrees.
+// qpidiv180 calculates pi / 180, as used to convert between radians and
+// degrees.
 func qpidiv180(epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("zero epsilon value for qpidiv180")
 	}
-	if pivalue[LAST_PI_DIV_180_EPSILON] != nil && pivalue[LAST_PI_DIV_180_VALUE] != nil && epsilon == pivalue[LAST_PI_DIV_180_EPSILON] {
-		return pivalue[LAST_PI_DIV_180_VALUE]
+	if epsilon != pivalue[LAST_PI_DIV_180_EPSILON] {
+		pivalue[LAST_PI_DIV_180_VALUE] = qdivi(qpi(epsilon), 180)
+		pivalue[LAST_PI_DIV_180_EPSILON] = epsilon
 	}
-	pi := qpi(epsilon)
-	pidiv180 := qdivi(pi, 180)
-	pivalue[LAST_PI_DIV_180_EPSILON] = epsilon
-	pivalue[LAST_PI_DIV_180_VALUE] = pidiv180
-	return pidiv180
+	return pivalue[LAST_PI_DIV_180_VALUE]
 }
 
-// qpidiv200: calculate pi / 200
-//
-// This function returns pi/200 as used to covert between radians and gradians.
+// qpidiv200 calculates pi / 200, as used to convert between radians and
+// gradians.
 func qpidiv200(epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("zero epsilon value for qpidiv200")
 	}
-	if pivalue[LAST_PI_DIV_200_EPSILON] != nil && pivalue[LAST_PI_DIV_200_VALUE] != nil && epsilon == pivalue[LAST_PI_DIV_200_EPSILON] {
-		return pivalue[LAST_PI_DIV_200_VALUE]
+	if epsilon != pivalue[LAST_PI_DIV_200_EPSILON] {
+		pivalue[LAST_PI_DIV_200_VALUE] = qdivi(qpi(epsilon), 200)
+		pivalue[LAST_PI_DIV_200_EPSILON] = epsilon
 	}
-	pi := qpi(epsilon)
-	pidiv200 := qdivi(pi, 200)
-	pivalue[LAST_PI_DIV_200_EPSILON] = epsilon
-	pivalue[LAST_PI_DIV_200_VALUE] = pidiv200
-	return pidiv200
+	return pivalue[LAST_PI_DIV_200_VALUE]
 }
 
-// qexp: Calculate the exponential function to the nearest or next to nearest
-// multiple of the positive number epsilon.
-func qexp(q *Number, epsilon *Number) *Number {
+// qexp calculates the exponential function to the nearest or next to nearest
+// multiple of the positive number epsilon.  It returns nil if the result is
+// too large.
+func qexp(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for exp")
 	}
 	if qiszero(q) {
 		return qone
 	}
-	tmp1 := qmul(q, qlge)
-	m := qtoi(tmp1)
-	if m > (1 << 30) {
+	m := qtoi(qmul(q, qlge))
+	if m > 1<<30 {
 		return nil
 	}
 	n := qilog2(epsilon)
 	if m < n {
 		return qzero
 	}
-	tmp1 = qqabs(q)
-	tmp2 := qexprel(tmp1, (m-n)+1)
-	if tmp2 == nil {
+	exp := qexprel(qqabs(q), m-n+1)
+	if exp == nil {
 		return nil
 	}
 	if qisneg(q) {
-		tmp1 = qinv(tmp2)
-		tmp2 = tmp1
+		exp = qinv(exp)
 	}
-	tmp1 = qmappr(tmp2, epsilon, conf.triground)
-	return tmp1
+	return qmappr(exp, epsilon, conf.triground)
 }
 
-// qexprel: Calculate the exponential function with relative error corresponding
-// to a specified number of significant bits
-// Requires *q >= 0, bitnum >= 0.
-// This returns NULL if more than 2^30 working bits would be required.
+// qexprel calculates the exponential function with relative error
+// corresponding to a specified number of significant bits.
+// It requires q >= 0 and bitnum >= 0.
+// It returns nil if more than 2^30 working bits would be required.
 func qexprel(q *Number, bitnum int) *Number {
-	var t int
-	var X zvalue
-	var ztmp1 zvalue
 	h := qilog2(q)
 	k := bitnum + h + 1
 	if k < 0 {
 		return qone
 	}
-	s := k
-	if k != 0 {
-		for {
-			t = s
-			s = (s + (k / s)) / 2
-			if !(t > s) {
-				break
-			}
-		}
-	}
-	s++
-	if s < -h {
-		s = -h
-	}
+	s := halvings(k, h)
 	n := h + s
 	m := bitnum + n
-	if m > (1 << 30) {
+	if m > 1<<30 {
 		return nil
 	}
-	for s > 0 {
-		s >>= 1
-		m++
-	}
-	qtmp1 := qscale(q, m-n)
-	zquo(qtmp1.num, qtmp1.den, &X, conf.triground)
-	if ziszero(X) {
+	m += bits.Len(uint(s)) // guard bits
+	scaled := qscale(q, m-n)
+	var x zvalue
+	zquo(scaled.num, scaled.den, &x, conf.triground)
+	if ziszero(x) {
 		return qone
 	}
 	sum := zbitvalue(m)
-	term := zcopy(X)
-	d := 1
-	for {
-		ztmp1 = zadd(sum, term)
-		sum = ztmp1
-		ztmp1 = zmul(term, X)
-		ztmp2 := zshift(ztmp1, -m)
-		zdivi(ztmp2, preInc(&d), &term)
-		if ziszero(term) {
-			break
-		}
+	term := x
+	for d := 2; !ziszero(term); d++ {
+		sum = zadd(sum, term)
+		zdivi(zshift(zmul(term, x), -m), d, &term)
 	}
-	k = 0
-	B := zbitvalue((2 * m) + 1)
-	for postDec(&n) > 0 {
-		k *= 2
-		ztmp1 = zsquare(sum)
-		if zrel(ztmp1, B) >= 0 {
-			sum = zshift(ztmp1, -m-1)
-			k++
+	// Square n times.  The result is sum * 2^(exp-m) with sum < 2^(m+1).
+	exp := 0
+	bound := zbitvalue(2*m + 1)
+	for ; n > 0; n-- {
+		exp *= 2
+		sum = zsquare(sum)
+		if zrel(sum, bound) >= 0 {
+			sum = zshift(sum, -m-1)
+			exp++
 		} else {
-			sum = zshift(ztmp1, -m)
+			sum = zshift(sum, -m)
 		}
 	}
-	h = zlowbit(sum)
-	qtmp1 = qalloc()
-	if m > (h + k) {
-		qtmp1.num = zshift(sum, -h)
-		qtmp1.den = zbitvalue((m - h) - k)
-	} else {
-		qtmp1.num = zshift(sum, k-m)
-	}
-	return qtmp1
+	return dyadic(sum, m-exp)
 }
 
-// qln: Calculate the natural logarithm of a number accurate to the specified
-// positive epsilon.
-func qln(q *Number, epsilon *Number) *Number {
-	var term zvalue
-	var X zvalue
-	var qtmp *Number
+// qln calculates the natural logarithm of the absolute value of a number
+// accurate to the specified positive epsilon.
+func qln(q, epsilon *Number) *Number {
 	if qiszero(q) {
 		mathError("ln of 0")
 	}
@@ -704,73 +464,62 @@ func qln(q *Number, epsilon *Number) *Number {
 	q = qqabs(q)
 	neg := zrel(q.num, q.den) < 0
 	if neg {
-		qtmp = qinv(q)
-		q = qtmp
+		q = qinv(q)
 	}
 	k := qilog2(q)
-	m := -qilog2(epsilon)
-	if m < 0 {
-		m = 0
-	}
-	h := k
-	for h > 0 {
-		h /= 2
-		m++
-	}
-	m += 18
-	qtmp = qscale(q, m-k)
-	zquo(qtmp.num, qtmp.den, &X, conf.triground)
-	D := zbitvalue(m)
-	ztmp := zbitvalue(m - 8)
-	B := zadd(D, ztmp)
+	m := max(-qilog2(epsilon), 0) + bits.Len(uint(k)) + 18
+
+	// Take square roots until the argument is close to 1.
+	scaled := qscale(q, m-k)
+	var x zvalue
+	zquo(scaled.num, scaled.den, &x, conf.triground)
+	unit := zbitvalue(m)
+	bound := zadd(unit, zbitvalue(m-8))
 	n := 1
-	for k > 0 || zrel(X, B) > 0 {
+	for ; k > 0 || zrel(x, bound) > 0; k /= 2 {
 		n++
-		ztmp = zshift(X, m+(k&1))
-		zsqrt(ztmp, &X, conf.triground)
-		k /= 2
+		zsqrt(zshift(x, m+k&1), &x, conf.triground)
 	}
-	pow := zsub(X, D)
-	mul := zadd(X, D)
-	ztmp = zshift(pow, m)
-	zquo(ztmp, mul, &pow, conf.triground)
-	sum := zcopy(pow)
-	ztmp = zsquare(pow)
-	mul = zshift(ztmp, -m)
-	d := 1
-	for {
-		ztmp = zmul(pow, mul)
-		pow = zshift(ztmp, -m)
-		d += 2
+
+	// ln(x) = 2 * (y + y^3/3 + y^5/5 + ...) with y = (x - 1)/(x + 1).
+	var pow zvalue
+	zquo(zshift(zsub(x, unit), m), zadd(x, unit), &pow, conf.triground)
+	sum := pow
+	mul := zshift(zsquare(pow), -m)
+	for d := 3; ; d += 2 {
+		var term zvalue
+		pow = zshift(zmul(pow, mul), -m)
 		zdivi(pow, d, &term)
 		if ziszero(term) {
 			break
 		}
-		ztmp = zadd(sum, term)
-		sum = ztmp
+		sum = zadd(sum, term)
 	}
-	qtmp = qalloc()
-	k = zlowbit(sum)
-	sum = zsetsign(sum, neg)
-	if (k + n) >= m {
-		qtmp.num = zshift(sum, n-m)
-	} else {
-		if k != 0 {
-			qtmp.num = zshift(sum, -k)
-		} else {
-			qtmp.num = sum
-		}
-		qtmp.den = zbitvalue((m - k) - n)
-	}
-	res := qmappr(qtmp, epsilon, conf.triground)
-	return res
+	return qmappr(dyadic(zsetsign(sum, neg), m-n), epsilon, conf.triground)
 }
 
-// qlog: Calculate the base 10 logarithm
+// lnCache holds the logarithm of a constant and the epsilon it was last
+// calculated for.
+type lnCache struct{ epsilon, value *Number }
+
+// Caches for the logarithms of 10 and 2.  Those used by the complex functions
+// are separate as in C calc: the values depend on config("triground") at the
+// time of the calculation.
+var ln10, ln2, cln10, cln2 lnCache
+
+// ln returns the natural logarithm of q, which has to be the same number in
+// all calls.
+func (c *lnCache) ln(q, epsilon *Number) *Number {
+	if c.epsilon == nil || qcmp(c.epsilon, epsilon) {
+		*c = lnCache{epsilon, qln(q, epsilon)}
+	}
+	return c.value
+}
+
+// qlog calculates the base 10 logarithm
 //
 //	log(q) = ln(q) / ln(10)
-func qlog(q *Number, epsilon *Number) *Number {
-	var is10Power bool
+func qlog(q, epsilon *Number) *Number {
 	if qiszero(q) {
 		mathError("log of 0")
 	}
@@ -778,57 +527,42 @@ func qlog(q *Number, epsilon *Number) *Number {
 		mathError("Zero epsilon value for log")
 	}
 	if qisint(q) && qispos(q) && !zge8192b(q.num) && ziseven(q.num) {
-		ilog10 := zlog10(q.num, &is10Power)
-		if is10Power {
-			return itoq(ilog10)
+		var is10Power bool
+		if log := zlog10(q.num, &is10Power); is10Power {
+			return itoq(log)
 		}
 	}
 	lnQ := qln(q, epsilon)
 	if qiszero(lnQ) {
 		return lnQ
 	}
-	if ln10Epsilon == nil || ln10 == nil || qcmp(ln10Epsilon, epsilon) {
-		ln10Epsilon = qcopy(epsilon)
-		ln10 = qln(qten, ln10Epsilon)
-	}
-	ret := qqdiv(lnQ, ln10)
-	return ret
+	return qqdiv(lnQ, ln10.ln(qten, epsilon))
 }
 
-// qlog2: Calculate the base 2 logarithm
+// qlog2 calculates the base 2 logarithm
 //
 //	log(q) = ln(q) / ln(2)
-func qlog2(q *Number, epsilon *Number) *Number {
+func qlog2(q, epsilon *Number) *Number {
 	if qiszero(q) {
 		mathError("log2 of 0")
 	}
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for log2")
 	}
-	ret := qalloc()
-	if qispowerof2(q, &ret) {
-		return ret
+	if log, ok := qispowerof2(q); ok {
+		return log
 	}
 	lnQ := qln(q, epsilon)
 	if qiszero(lnQ) {
 		return lnQ
 	}
-	if ln2Epsilon == nil || ln2 == nil || qcmp(ln2Epsilon, epsilon) {
-		ln2Epsilon = qcopy(epsilon)
-		ln2 = qln(qtwo, ln2Epsilon)
-	}
-	ret = qqdiv(lnQ, ln2)
-	return ret
+	return qqdiv(lnQ, ln2.ln(qtwo, epsilon))
 }
 
-// qpower: Calculate the result of raising one number to the power of another.
+// qpower calculates the result of raising one number to the power of another.
 // The result is calculated to the nearest or next to nearest multiple of
-// epsilon.
-func qpower(q1 *Number, q2 *Number, epsilon *Number) *Number {
-	var tmp1 *Number
-	var tmp2 *Number
-	var q1tmp *Number
-	var q2tmp *Number
+// epsilon.  It returns nil if the result is too large.
+func qpower(q1, q2, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon for power")
 	}
@@ -848,77 +582,53 @@ func qpower(q1 *Number, q2 *Number, epsilon *Number) *Number {
 		return qmappr(q1, epsilon, conf.triground)
 	}
 	if zrel(q1.num, q1.den) < 0 {
-		q1tmp = qinv(q1)
-		q2tmp = qneg(q2)
-	} else {
-		q1tmp = q1
-		q2tmp = q2
+		q1 = qinv(q1)
+		q2 = qneg(q2)
+		if qisone(q2) {
+			return qmappr(q1, epsilon, conf.triground)
+		}
 	}
-	if qisone(q2tmp) {
-		q2tmp = qmappr(q1tmp, epsilon, conf.triground)
-		return q2tmp
-	}
-	m := qilog2(q1tmp)
+
+	// Get an upper bound for the base 2 log of the result.
+	m := qilog2(q1)
 	n := qilog2(epsilon)
-	if qisneg(q2tmp) {
-		if m > 0 {
-			tmp1 = itoq(m)
-			tmp2 = qmul(tmp1, q2tmp)
-			m = qtoi(tmp2)
-		} else {
-			tmp1 = qdec(q1tmp)
-			tmp2 = qqdiv(tmp1, q1tmp)
-			tmp1 = qmul(tmp2, q2tmp)
-			tmp2 = qmul(tmp1, qlge)
-			m = qtoi(tmp2)
-		}
-	} else {
-		if m > 0 {
-			tmp1 = itoq(m + 1)
-			tmp2 = qmul(tmp1, q2tmp)
-			m = qtoi(tmp2)
-		} else {
-			tmp1 = qdec(q1tmp)
-			tmp2 = qmul(tmp1, q2tmp)
-			tmp1 = qmul(tmp2, qlge)
-			m = qtoi(tmp1)
-		}
+	switch {
+	case m > 0 && qisneg(q2):
+		m = qtoi(qmul(itoq(m), q2))
+	case m > 0:
+		m = qtoi(qmul(itoq(m+1), q2))
+	case qisneg(q2):
+		m = qtoi(qmul(qmul(qqdiv(qdec(q1), q1), q2), qlge))
+	default:
+		m = qtoi(qmul(qmul(qdec(q1), q2), qlge))
 	}
-	if m > (1 << 30) {
+	if m > 1<<30 {
 		return nil
 	}
-	m += 1
+	m++
 	if m < n {
 		return qzero
 	}
-	tmp1 = qqdiv(epsilon, q2tmp)
-	tmp2 = qscale(tmp1, -m-4)
-	epsilon2 := qqabs(tmp2)
-	tmp1 = qln(q1tmp, epsilon2)
-	tmp2 = qmul(tmp1, q2tmp)
-	if qisneg(tmp2) {
-		tmp1 = qneg(tmp2)
-		tmp2 = qexprel(tmp1, (m-n)+3)
-		if tmp2 == nil {
-			return nil
-		}
-		tmp1 = qinv(tmp2)
-	} else {
-		tmp1 = qexprel(tmp2, (m-n)+3)
-		if tmp1 == nil {
-			return nil
-		}
+
+	epsilon2 := qqabs(qscale(qqdiv(epsilon, q2), -m-4))
+	log := qmul(qln(q1, epsilon2), q2)
+	res := qexprel(qqabs(log), m-n+3)
+	if res == nil {
+		return nil
 	}
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
-	return tmp2
+	if qisneg(log) {
+		res = qinv(res)
+	}
+	return qmappr(res, epsilon, conf.triground)
 }
 
-// qroot: Calculate the K-th root of a number to within the specified accuracy.
-func qroot(q1 *Number, q2 *Number, epsilon *Number) *Number {
+// qroot calculates the q2-th root of a number to within the specified
+// accuracy.
+func qroot(q1, q2, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon for root")
 	}
-	if qisneg(q2) || qiszero(q2) || qisfrac(q2) {
+	if !qispos(q2) || qisfrac(q2) {
 		mathError("Taking bad root of number")
 	}
 	if qiszero(q1) || qisone(q1) || qisone(q2) {
@@ -927,212 +637,157 @@ func qroot(q1 *Number, q2 *Number, epsilon *Number) *Number {
 	if qistwo(q2) {
 		return qsqrt(q1, epsilon, conf.triground)
 	}
-	neg := b2i(qisneg(q1))
-	if neg != 0 {
-		if ziseven(q2.num) {
-			mathError("Taking even root of negative number")
-		}
-		q1 = qqabs(q1)
+	if qisneg(q1) && ziseven(q2.num) {
+		mathError("Taking even root of negative number")
 	}
-	tmp2 := qinv(q2)
-	tmp1 := qpower(q1, tmp2, epsilon)
-	if tmp1 == nil {
-		return nil
+	root := qpower(qqabs(q1), qinv(q2), epsilon)
+	if root != nil && qisneg(q1) {
+		return qneg(root)
 	}
-	if neg != 0 {
-		tmp2 = qneg(tmp1)
-		tmp1 = tmp2
-	}
-	return tmp1
+	return root
 }
 
-// qcosh: Calculate the hyperbolic cosine function to the nearest or next to
-// nearest multiple of epsilon.
+// qcosh calculates the hyperbolic cosine function to the nearest or next to
+// nearest multiple of epsilon.  It returns nil if the result is too large.
 // This is calculated using cosh(x) = (exp(x) + 1/exp(x))/2;
-func qcosh(q *Number, epsilon *Number) *Number {
-	epsilon1 := qscale(epsilon, -2)
-	tmp1 := qqabs(q)
-	tmp2 := qexp(tmp1, epsilon1)
-	if tmp2 == nil {
+func qcosh(q, epsilon *Number) *Number {
+	exp := qexp(qqabs(q), qscale(epsilon, -2))
+	if exp == nil {
 		return nil
 	}
-	tmp1 = qinv(tmp2)
-	tmp3 := qqadd(tmp1, tmp2)
-	tmp1 = qscale(tmp3, -1)
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
-	return tmp2
+	return qmappr(qscale(qqadd(qinv(exp), exp), -1), epsilon, conf.triground)
 }
 
-// qsinh: Calculate the hyperbolic sine to the nearest or next to nearest
-// multiple of epsilon.
+// qsinh calculates the hyperbolic sine to the nearest or next to nearest
+// multiple of epsilon.  It returns nil if the result is too large.
 // This is calculated using sinh(x) = (exp(x) - 1/exp(x))/2.
-func qsinh(q *Number, epsilon *Number) *Number {
+func qsinh(q, epsilon *Number) *Number {
 	if qiszero(q) {
 		return qzero
 	}
-	epsilon1 := qscale(epsilon, -3)
-	tmp1 := qqabs(q)
-	tmp2 := qexp(tmp1, epsilon1)
-	if tmp2 == nil {
+	exp := qexp(qqabs(q), qscale(epsilon, -3))
+	if exp == nil {
 		return nil
 	}
-	tmp1 = qinv(tmp2)
-	var tmp3 *Number
-	if qispos(q) {
-		tmp3 = qsub(tmp2, tmp1)
-	} else {
-		tmp3 = qsub(tmp1, tmp2)
+	diff := qsub(exp, qinv(exp))
+	if qisneg(q) {
+		diff = qneg(diff)
 	}
-	tmp1 = qscale(tmp3, -1)
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
-	return tmp2
+	return qmappr(qscale(diff, -1), epsilon, conf.triground)
 }
 
-// qtanh: Calculate the hyperbolic tangent to the nearest or next to nearest
+// qtanh calculates the hyperbolic tangent to the nearest or next to nearest
 // multiple of epsilon.
 // This is calculated using the formulae:
 //
 //	tanh(x) = 1 or -1 for very large abs(x)
-//	tanh(x) = (+ or -)(1 - 2 * exp(2 * x))  for large abx(x)
+//	tanh(x) = (+ or -)(1 - 2 * exp(2 * x))  for large abs(x)
 //	tanh(x) = (exp(2*x) - 1)/(exp(2*x) + 1) otherwise
-func qtanh(q *Number, epsilon *Number) *Number {
-	n := qilog2(epsilon)
-	if n > 0 || qiszero(q) {
+func qtanh(q, epsilon *Number) *Number {
+	n := -qilog2(epsilon)
+	if n < 0 || qiszero(q) {
 		return qzero
 	}
-	n = -n
-	tmp1 := qqabs(q)
-	tmp2 := qmul(tmp1, qlge)
-	m := qtoi(tmp2)
-	if m > (1 + (n / 2)) {
-		if zisneg(q.num) {
-			return qnegone
-		}
-		return qone
+	x := qqabs(q)
+	m := qtoi(qmul(x, qlge))
+	if m > 1+n/2 {
+		return qsign(q)
 	}
-	tmp2 = qscale(tmp1, 1)
-	tmp1 = qexprel(tmp2, 2+n)
-	if m > (1 + (n / 4)) {
-		tmp2 = qqdiv(qtwo, tmp1)
-		tmp1 = qsub(qone, tmp2)
+	exp := qexprel(qscale(x, 1), 2+n)
+	var tanh *Number
+	if m > 1+n/4 {
+		tanh = qsub(qone, qqdiv(qtwo, exp))
 	} else {
-		tmp2 = qdec(tmp1)
-		tmp3 := qinc(tmp1)
-		tmp1 = qqdiv(tmp2, tmp3)
+		tanh = qqdiv(qdec(exp), qinc(exp))
 	}
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
+	tanh = qmappr(tanh, epsilon, conf.triground)
 	if qisneg(q) {
-		tmp1 = qneg(tmp2)
-		return tmp1
+		return qneg(tanh)
 	}
-	return tmp2
+	return tanh
 }
 
-// qcoth: Hyperbolic cotangent.
-// Calculated using coth(x) = 1 + 2/(exp(2*x) - 1)
-func qcoth(q *Number, epsilon *Number) *Number {
+// qcoth calculates the hyperbolic cotangent
+// using coth(x) = 1 + 2/(exp(2*x) - 1).
+func qcoth(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for coth")
 	}
 	if qiszero(q) {
 		mathError("Zero argument for coth")
 	}
-	tmp1 := qscale(q, 1)
-	tmp2 := qqabs(tmp1)
-	k := qilog2(tmp2)
-	n := qilog2(epsilon)
+	x2 := qqabs(qscale(q, 1))
+	k := qilog2(x2)
 	if k > 0 {
-		tmp1 = qmul(qlge, tmp2)
-		k = qtoi(tmp1)
+		k = qtoi(qmul(qlge, x2))
 	} else {
-		k = 2 * k
+		k *= 2
 	}
-	k = (4 - k) - n
-	if k < 4 {
-		k = 4
-	}
-	tmp1 = qexprel(tmp2, k)
-	tmp2 = qdec(tmp1)
-	if qiszero(tmp2) {
+	diff := qdec(qexprel(x2, max(4-k-qilog2(epsilon), 4)))
+	if qiszero(diff) {
 		mathError("This should not happen ????")
 	}
-	tmp1 = qinv(tmp2)
-	tmp2 = qscale(tmp1, 1)
-	tmp1 = qinc(tmp2)
+	coth := qinc(qscale(qinv(diff), 1))
 	if qisneg(q) {
-		tmp2 = qneg(tmp1)
-		tmp1 = tmp2
+		coth = qneg(coth)
 	}
-	res := qmappr(tmp1, epsilon, conf.triground)
-	return res
+	return qmappr(coth, epsilon, conf.triground)
 }
 
-func qsech(q *Number, epsilon *Number) *Number {
-	var tmp2 *Number
+// qsech calculates the hyperbolic secant.
+func qsech(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for sech")
 	}
 	if qiszero(q) {
 		return qone
 	}
-	tmp1 := qqabs(q)
+	x := qqabs(q)
 	k := 0
-	if zrel(tmp1.num, tmp1.den) >= 0 {
-		tmp2 = qmul(qlge, tmp1)
-		k = qtoi(tmp2)
+	if zrel(x.num, x.den) >= 0 {
+		k = qtoi(qmul(qlge, x))
 	}
 	n := qilog2(epsilon)
-	if (k + n) > 1 {
+	if k+n > 1 {
 		return qzero
 	}
-	tmp2 = qexprel(tmp1, (4-k)-n)
-	tmp1 = qinv(tmp2)
-	tmp3 := qqadd(tmp1, tmp2)
-	tmp1 = qinv(tmp3)
-	tmp2 = qscale(tmp1, 1)
-	res := qmappr(tmp2, epsilon, conf.triground)
-	return res
+	exp := qexprel(x, 4-k-n)
+	sech := qscale(qinv(qqadd(qinv(exp), exp)), 1)
+	return qmappr(sech, epsilon, conf.triground)
 }
 
-func qcsch(q *Number, epsilon *Number) *Number {
-	var tmp2 *Number
-	var tmp3 *Number
-	var k int
+// qcsch calculates the hyperbolic cosecant.
+func qcsch(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for csch")
 	}
 	if qiszero(q) {
 		mathError("Zero argument for csch")
 	}
-	n := qilog2(epsilon)
-	tmp1 := qqabs(q)
-	if zrel(tmp1.num, tmp1.den) >= 0 {
-		tmp2 = qmul(qlge, tmp1)
-		k = qtoi(tmp2)
+	x := qqabs(q)
+	var k int
+	if zrel(x.num, x.den) >= 0 {
+		k = qtoi(qmul(qlge, x))
 	} else {
-		k = 2 * qilog2(tmp1)
+		k = 2 * qilog2(x)
 	}
-	if (k + n) >= 1 {
+	n := qilog2(epsilon)
+	if k+n >= 1 {
 		return qzero
 	}
-	tmp2 = qexprel(tmp1, (4-k)-n)
-	tmp1 = qinv(tmp2)
+	exp := qexprel(x, 4-k-n)
+	csch := qscale(qinv(qsub(exp, qinv(exp))), 1)
 	if qisneg(q) {
-		tmp3 = qsub(tmp1, tmp2)
-	} else {
-		tmp3 = qsub(tmp2, tmp1)
+		csch = qneg(csch)
 	}
-	tmp1 = qinv(tmp3)
-	tmp2 = qscale(tmp1, 1)
-	res := qmappr(tmp2, epsilon, conf.triground)
-	return res
+	return qmappr(csch, epsilon, conf.triground)
 }
 
-// qacosh: Compute the hyperbolic arccosine within the specified accuracy.
-// This is calculated using the formula:
+// qacosh computes the hyperbolic arccosine within the specified accuracy, or
+// nil if q < 1.  This is calculated using the formula:
 //
 //	acosh(x) = ln(x + sqrt(x^2 - 1)).
-func qacosh(q *Number, epsilon *Number) *Number {
+func qacosh(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for acosh")
 	}
@@ -1142,675 +797,142 @@ func qacosh(q *Number, epsilon *Number) *Number {
 	if zrel(q.num, q.den) < 0 {
 		return nil
 	}
-	n := qilog2(epsilon)
-	epsilon1 := qbitvalue(n - 3)
-	tmp1 := qsquare(q)
-	tmp2 := qdec(tmp1)
-	tmp1 = qsqrt(tmp2, epsilon1, conf.triground)
-	tmp2 = qqadd(tmp1, q)
-	tmp1 = qln(tmp2, epsilon1)
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
-	return tmp2
+	epsilon1 := qbitvalue(qilog2(epsilon) - 3)
+	root := qsqrt(qdec(qsquare(q)), epsilon1, conf.triground)
+	return qmappr(qln(qqadd(root, q), epsilon1), epsilon, conf.triground)
 }
 
-// qasinh: Compute the hyperbolic arcsine within the specified accuracy.
+// qasinh computes the hyperbolic arcsine within the specified accuracy.
 // This is calculated using the formula:
 //
 //	asinh(x) = ln(x + sqrt(x^2 + 1)).
-func qasinh(q *Number, epsilon *Number) *Number {
+func qasinh(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for asinh")
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	neg := qisneg(q)
-	q = qqabs(q)
-	n := qilog2(epsilon)
-	epsilon1 := qbitvalue(n - 3)
-	tmp1 := qsquare(q)
-	tmp2 := qinc(tmp1)
-	tmp1 = qsqrt(tmp2, epsilon1, conf.triground)
-	tmp2 = qqadd(tmp1, q)
-	tmp1 = qln(tmp2, epsilon1)
-	tmp2 = qmappr(tmp1, epsilon, conf.triground)
-	if neg {
-		tmp1 = qneg(tmp2)
-		return tmp1
+	epsilon1 := qbitvalue(qilog2(epsilon) - 3)
+	root := qsqrt(qinc(qsquare(q)), epsilon1, conf.triground)
+	res := qmappr(qln(qqadd(root, qqabs(q)), epsilon1), epsilon, conf.triground)
+	if qisneg(q) {
+		return qneg(res)
 	}
-	return tmp2
+	return res
 }
 
-// qatanh: Compute the hyperbolic arctangent within the specified accuracy.
-// This is calculated using the formula:
+// qatanh computes the hyperbolic arctangent within the specified accuracy, or
+// nil if abs(q) >= 1.  This is calculated using the formula:
 //
 //	atanh(x) = ln((1 + x) / (1 - x)) / 2.
-func qatanh(q *Number, epsilon *Number) *Number {
+func qatanh(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for atanh")
 	}
 	if qiszero(q) {
 		return qzero
 	}
-	z := q.num
-	z = zabs(z)
-	if zrel(z, q.den) >= 0 {
+	if zabsrel(q.num, q.den) >= 0 {
 		return nil
 	}
-	tmp1 := qinc(q)
-	tmp2 := qsub(qone, q)
-	tmp3 := qqdiv(tmp1, tmp2)
-	epsilon1 := qscale(epsilon, 1)
-	tmp1 = qln(tmp3, epsilon1)
-	tmp2 = qscale(tmp1, -1)
-	return tmp2
+	return qscale(qln(qqdiv(qinc(q), qsub(qone, q)), qscale(epsilon, 1)), -1)
 }
 
-// qasech: Inverse hyperbolic secant function
-func qasech(q *Number, epsilon *Number) *Number {
-	tmp := qinv(q)
-	res := qacosh(tmp, epsilon)
-	return res
+// qasech computes the inverse hyperbolic secant, or nil if it is not real.
+func qasech(q, epsilon *Number) *Number { return qacosh(qinv(q), epsilon) }
+
+// qacsch computes the inverse hyperbolic cosecant.
+func qacsch(q, epsilon *Number) *Number { return qasinh(qinv(q), epsilon) }
+
+// qacoth computes the inverse hyperbolic cotangent, or nil if it is not real.
+func qacoth(q, epsilon *Number) *Number { return qatanh(qinv(q), epsilon) }
+
+// The functions below evaluate less common trigonometric functions within the
+// error epsilon.  The inverse functions with a name that ends in OrNULL
+// return nil if the value is not real; use the function for complex numbers
+// from comfunc.go then.  Some of the formulas for inverse functions differ
+// from what the names of the functions suggest; they are those of C calc.
+
+// qversin computes the versed sine: 1 - cos(x).
+func qversin(q, epsilon *Number) *Number { return qsub(qone, qcos(q, epsilon)) }
+
+// qaversinOrNULL computes the inverse versed sine as acos(1 - x).
+func qaversinOrNULL(q, epsilon *Number) *Number { return qacos(qsub(qone, q), epsilon) }
+
+// qcoversin computes the coversed sine: 1 - sin(x).
+func qcoversin(q, epsilon *Number) *Number { return qsub(qone, qsin(q, epsilon)) }
+
+// qacoversinOrNULL computes the inverse coversed sine as asin(1 - x).
+func qacoversinOrNULL(q, epsilon *Number) *Number { return qasin(qsub(qone, q), epsilon) }
+
+// qvercos computes the versed cosine: 1 + cos(x).
+func qvercos(q, epsilon *Number) *Number { return qqadd(qone, qcos(q, epsilon)) }
+
+// qavercosOrNULL computes the inverse versed cosine as acos(x - 1).
+func qavercosOrNULL(q, epsilon *Number) *Number { return qacos(qsub(q, qone), epsilon) }
+
+// qcovercos computes the coversed cosine: 1 + sin(x).
+func qcovercos(q, epsilon *Number) *Number { return qqadd(qone, qsin(q, epsilon)) }
+
+// qacovercosOrNULL computes the inverse coversed cosine as asin(1 - x).
+func qacovercosOrNULL(q, epsilon *Number) *Number { return qasin(qsub(qone, q), epsilon) }
+
+// qhaversin computes the half versed sine: versin(x) / 2.
+func qhaversin(q, epsilon *Number) *Number { return qdivi(qversin(q, epsilon), 2) }
+
+// qahaversinOrNULL computes the inverse half versed sine as acos(1 - 2*x).
+func qahaversinOrNULL(q, epsilon *Number) *Number {
+	return qacos(qsub(qone, qmuli(q, 2)), epsilon)
 }
 
-// qacsch: Inverse hyperbolic cosecant function
-func qacsch(q *Number, epsilon *Number) *Number {
-	tmp := qinv(q)
-	res := qasinh(tmp, epsilon)
-	return res
+// qhacoversin computes the half coversed sine: coversin(x) / 2.
+func qhacoversin(q, epsilon *Number) *Number { return qdivi(qcoversin(q, epsilon), 2) }
+
+// qahacoversinOrNULL computes the inverse half coversed sine as asin(1 - x).
+func qahacoversinOrNULL(q, epsilon *Number) *Number { return qasin(qsub(qone, q), epsilon) }
+
+// qhavercos computes the half versed cosine: vercos(x) / 2.
+func qhavercos(q, epsilon *Number) *Number { return qdivi(qvercos(q, epsilon), 2) }
+
+// qahavercosOrNULL computes the inverse half versed cosine as acos(1 - 2*x).
+func qahavercosOrNULL(q, epsilon *Number) *Number {
+	return qacos(qsub(qone, qmuli(q, 2)), epsilon)
 }
 
-// qacoth: Inverse hyperbolic cotangent function
-func qacoth(q *Number, epsilon *Number) *Number {
-	tmp := qinv(q)
-	res := qatanh(tmp, epsilon)
-	return res
-}
+// qhacovercos computes the half coversed cosine: covercos(x) / 2.
+func qhacovercos(q, epsilon *Number) *Number { return qdivi(qcovercos(q, epsilon), 2) }
 
-// qversin: versed trigonometric sine
-//
-// This uses the formula:
-//
-//	versin(x) = 1 - cos(x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qversin(q *Number, epsilon *Number) *Number {
-	qtmp := qcos(q, epsilon)
-	res := qsub(qone, qtmp)
-	return res
-}
+// qahacovercosOrNULL computes the inverse half coversed cosine as
+// acos(1 - x).
+func qahacovercosOrNULL(q, epsilon *Number) *Number { return qacos(qsub(qone, q), epsilon) }
 
-// qaversinOrNULL: return NULL or non-complex inverse versed trigonometric sine
-//
-// This uses the formula:
-//
-//	aversin(x) = acos(1 - x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qaversinOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(qone, q)
-	res := qacos(qtmp, epsilon)
-	if res == nil {
+// qexsec computes the exterior secant: sec(x) - 1.
+func qexsec(q, epsilon *Number) *Number { return qsub(qsec(q, epsilon), qone) }
+
+// qaexsecOrNULL computes the inverse exterior secant as asec(x + 1).
+func qaexsecOrNULL(q, epsilon *Number) *Number { return qasec(qinc(q), epsilon) }
+
+// qexcsc computes the exterior cosecant: csc(x) - 1.
+func qexcsc(q, epsilon *Number) *Number { return qsub(qcsc(q, epsilon), qone) }
+
+// qaexcscOrNULL computes the inverse exterior cosecant as acsc(x + 1).
+func qaexcscOrNULL(q, epsilon *Number) *Number { return qacsc(qinc(q), epsilon) }
+
+// qcrd computes the chord of a unit circle: 2 * sin(x / 2).
+func qcrd(q, epsilon *Number) *Number { return qmuli(qsin(qdivi(q, 2), epsilon), 2) }
+
+// qacrdOrNULL computes the inverse chord of a unit circle as 2 * asin(x / 2).
+func qacrdOrNULL(q, epsilon *Number) *Number {
+	asin := qasin(qdivi(q, 2), epsilon)
+	if asin == nil {
 		return nil
 	}
-	return res
+	return qmuli(asin, 2)
 }
 
-// qcoversin: coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	coversin((x) = 1 - sin(x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qcoversin(q *Number, epsilon *Number) *Number {
-	qtmp := qsin(q, epsilon)
-	res := qsub(qone, qtmp)
-	return res
-}
-
-// qacoversinOrNULL: return NULL or non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	acoversin(x) = asin(1 - x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qacoversinOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(qone, q)
-	res := qasin(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qvercos: versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	vercos(x) = 1 + cos(x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qvercos(q *Number, epsilon *Number) *Number {
-	qtmp := qcos(q, epsilon)
-	res := qqadd(qone, qtmp)
-	return res
-}
-
-// qavercosOrNULL: return NULL or non-complex inverse versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	avercos(x) = acos(x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qavercosOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(q, qone)
-	res := qacos(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qcovercos: coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	covercos((x) = 1 + sin(x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qcovercos(q *Number, epsilon *Number) *Number {
-	qtmp := qsin(q, epsilon)
-	res := qqadd(qone, qtmp)
-	return res
-}
-
-// qacovercosOrNULL: return NULL or non-complex inverse coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	acovercos(x) = asin(x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qacovercosOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(qone, q)
-	res := qasin(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qhaversin: half versed trigonometric sine
-//
-// This uses the formula:
-//
-//	haversin(x) = versin(x) / 2
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qhaversin(q *Number, epsilon *Number) *Number {
-	qtmp := qversin(q, epsilon)
-	res := qdivi(qtmp, 2)
-	return res
-}
-
-// qahaversinOrNULL: return NULL or non-complex inverse half versed trigonometric sine
-//
-// This uses the formula:
-//
-//	ahaversin(x) = acos(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qahaversinOrNULL(q *Number, epsilon *Number) *Number {
-	x2 := qmuli(q, 2)
-	qtmp := qsub(qone, x2)
-	res := qacos(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qhacoversin: coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	hacoversin((x) = coversin(x) / 2
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qhacoversin(q *Number, epsilon *Number) *Number {
-	qtmp := qcoversin(q, epsilon)
-	res := qdivi(qtmp, 2)
-	return res
-}
-
-// qahacoversinOrNULL: return NULL or non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	ahacoversin(x) = asin(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qahacoversinOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(qone, q)
-	res := qasin(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qhavercos: half versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	havercos(x) = vercos(x) / 2
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qhavercos(q *Number, epsilon *Number) *Number {
-	qtmp := qvercos(q, epsilon)
-	res := qdivi(qtmp, 2)
-	return res
-}
-
-// qahavercosOrNULL: return NULL or non-complex inverse half versed trigonometric cosine
-//
-// This uses the formula:
-//
-//	ahavercos(x) = acos(1 - 2*x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qahavercosOrNULL(q *Number, epsilon *Number) *Number {
-	x2 := qmuli(q, 2)
-	qtmp := qsub(qone, x2)
-	res := qacos(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qhacovercos: half coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	hacovercos((x) = covercos(x) / 2
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qhacovercos(q *Number, epsilon *Number) *Number {
-	qtmp := qcovercos(q, epsilon)
-	res := qdivi(qtmp, 2)
-	return res
-}
-
-// qahacovercosOrNULL: return NULL or non-complex inverse half coversed trigonometric cosine
-//
-// This uses the formula:
-//
-//	ahacovercos(x) = acos(2*x - 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qahacovercosOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qsub(qone, q)
-	res := qacos(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qexsec: exterior trigonometric secant
-//
-// This uses the formula:
-//
-//	exsec(x) = sec(x) - 1
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qexsec(q *Number, epsilon *Number) *Number {
-	qtmp := qsec(q, epsilon)
-	res := qsub(qtmp, qone)
-	return res
-}
-
-// qaexsecOrNULL: return NULL or non-complex inverse versed trigonometric sine
-//
-// This uses the formula:
-//
-//	aexsec(x) = asec(x + 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qaexsecOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qaddi(q, 1)
-	res := qasec(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qexcsc: coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	excsc(x) = csc(x) - 1
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qexcsc(q *Number, epsilon *Number) *Number {
-	qtmp := qcsc(q, epsilon)
-	res := qsub(qtmp, qone)
-	return res
-}
-
-// qaexcscOrNULL: return NULL or non-complex inverse coversed trigonometric sine
-//
-// This uses the formula:
-//
-//	aexcsc(x) = acsc(x + 1)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qaexcscOrNULL(q *Number, epsilon *Number) *Number {
-	qtmp := qaddi(q, 1)
-	res := qacsc(qtmp, epsilon)
-	if res == nil {
-		return nil
-	}
-	return res
-}
-
-// qcrd: trigonometric chord of a unit circle
-//
-// This uses the formula:
-//
-//	crd(x) = 2 * sin(x / 2)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qcrd(q *Number, epsilon *Number) *Number {
-	qdiv2 := qdivi(q, 2)
-	qtmp := qsin(qdiv2, epsilon)
-	res := qmuli(qtmp, 2)
-	return res
-}
-
-// qacrdOrNULL: return NULL or non-complex inverse trigonometric chord of a unit circle
-//
-// This uses the formula:
-//
-//	acrd(x) = 2 * asin(x / 2)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-//
-// returns:
-//
-//	!= NULL ==> real value result of trig function on q with error epsilon,
-//	NULL    ==> trig function value cannot be expressed as a NUMBER
-//
-// NOTE: If this function returns NULL, consider calling the equivalent
-//
-//	COMPLEX function from comfunc.c.  See the help file for the
-//	related builtin for details.
-func qacrdOrNULL(q *Number, epsilon *Number) *Number {
-	qdiv2 := qdivi(q, 2)
-	qtmp := qasin(qdiv2, epsilon)
-	if qtmp == nil {
-		return nil
-	}
-	res := qmuli(qtmp, 2)
-	return res
-}
-
-// qcas: trigonometric chord of a unit circle
-//
-// This uses the formula:
-//
-//	cas(x) = cos(x) + sin(x)
-//
-// given:
-//
-//	q           real value to pass to the trig function
-//	epsilon     error tolerance / precision for trig calculation
-//
-// returns:
-//
-//	real value result of trig function on q with error epsilon
-func qcas(q *Number, epsilon *Number) *Number {
-	var sin *Number
-	var cos *Number
+// qcas computes cos(x) + sin(x).
+func qcas(q, epsilon *Number) *Number {
 	if qiszero(epsilon) {
 		mathError("Zero epsilon value for cosine")
 	}
@@ -1821,9 +943,6 @@ func qcas(q *Number, epsilon *Number) *Number {
 	if n < 0 {
 		return qzero
 	}
-	qsincos(q, n+2, &sin, &cos)
-	tcos := qmappr(cos, epsilon, conf.triground)
-	tsin := qmappr(sin, epsilon, conf.triground)
-	res := qqadd(tcos, tsin)
-	return res
+	sin, cos := qsincos(q, n+2)
+	return qqadd(qmappr(cos, epsilon, conf.triground), qmappr(sin, epsilon, conf.triground))
 }

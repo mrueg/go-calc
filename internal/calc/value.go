@@ -1,690 +1,438 @@
 package calc
 
-// freevalue: Free a value and set its type to undefined.
-//
-// given:
-//
-//	vp              value to be freed
+import (
+	"bytes"
+	"cmp"
+	"math/bits"
+)
+
+// freevalue makes a value null.
 func freevalue(vp *Value) {
-	typ := vp.vType
 	vp.vType = V_NULL
 	vp.vSubtype = V_NOSUBTYPE
-	if typ <= 0 {
-		return
-	}
-	switch typ {
-	case V_ADDR, V_OCTET, V_NBLOCK, V_FILE, V_VPTR, V_OPTR, V_SPTR, V_NPTR:
-	case V_STR:
-	case V_NUM:
-	case V_COM:
-	case V_MAT:
-	case V_LIST:
-	case V_ASSOC:
-	case V_OBJ:
-	case V_RAND:
-	case V_RANDOM:
-	case V_CONFIG:
-	case V_HASH:
-	case V_BLOCK:
-	default:
-		mathError("Freeing unknown value type")
-	}
 }
 
-// protecttodepth: Set protection status for a value and all of its components
+// changeflags sets the bits of sts in flags, clears those of -sts if sts is
+// negative, and clears all if it is zero.
+func changeflags(flags, sts int) int {
+	switch {
+	case sts > 0:
+		return flags | sts
+	case sts < 0:
+		return flags &^ -sts
+	}
+	return 0
+}
+
+// protecttodepth changes the protection status of a value and of its
+// components down to a depth, see changeflags.
 func protecttodepth(vp *Value, sts int, depth int) {
-	var vq []Value
-	var i int
-	var ep *ListElem
-	var ap *Assoc
 	if vp.vType == V_NBLOCK {
-		if sts > 0 {
-			vp.vNblock().subtype |= sts
-		} else if sts < 0 {
-			vp.vNblock().subtype &= ^-sts
-		} else {
-			vp.vNblock().subtype = 0
-		}
+		vp.vNblock().subtype = changeflags(vp.vNblock().subtype, sts)
 		return
 	}
-	if sts > 0 {
-		vp.vSubtype |= uint32(sts)
-	} else if sts < 0 {
-		vp.vSubtype &= uint32(^-sts)
-	} else {
-		vp.vSubtype = 0
+	vp.vSubtype = uint32(changeflags(int(vp.vSubtype), sts))
+	if depth <= 0 {
+		return
 	}
-	if depth > 0 {
-		switch vp.vType {
-		case V_MAT:
-			vq = vp.vMat().mTable
-			i = vp.vMat().mSize
-			for postDec(&i) > 0 {
-				protecttodepth(nextp(&vq), sts, depth-1)
-			}
-		case V_LIST:
-			for ep = vp.vList().lFirst; ep != nil; ep = ep.eNext {
-				protecttodepth(&ep.eValue, sts, depth-1)
-			}
-		case V_OBJ:
-			vq = vp.vObj().oTable
-			i = vp.vObj().oActions.oaCount
-			for postDec(&i) > 0 {
-				protecttodepth(nextp(&vq), sts, depth-1)
-			}
-		case V_ASSOC:
-			ap = vp.vAssoc()
-			for i = 0; i < ap.aCount; i++ {
-				protecttodepth(assocfindex(ap, i), sts, depth-1)
-			}
+	switch vp.vType {
+	case V_MAT:
+		tbl := vp.vMat().mTable
+		for i := range tbl {
+			protecttodepth(&tbl[i], sts, depth-1)
+		}
+	case V_LIST:
+		for ep := vp.vList().lFirst; ep != nil; ep = ep.eNext {
+			protecttodepth(&ep.eValue, sts, depth-1)
+		}
+	case V_OBJ:
+		tbl := vp.vObj().oTable
+		for i := range tbl {
+			protecttodepth(&tbl[i], sts, depth-1)
+		}
+	case V_ASSOC:
+		ap := vp.vAssoc()
+		for i := range ap.aCount {
+			protecttodepth(assocfindex(ap, i), sts, depth-1)
 		}
 	}
 }
 
-// copyvalue: Copy a value from one location to another.
-// This overwrites the specified new value without checking it.
-//
-// given:
-//
-//	oldvp           value to be copied from
-//	newvp           value to be copied into
+// copyvalue copies a value from oldvp to newvp, which is overwritten without
+// checking it.  An octet is copied as a number.
 func copyvalue(oldvp *Value, newvp *Value) {
 	if oldvp == nil {
 		return
 	}
-	newvp.vType = oldvp.vType
-	if oldvp.vType >= 0 {
-		switch oldvp.vType {
-		case V_NULL, V_ADDR, V_VPTR, V_OPTR, V_SPTR, V_NPTR:
-			*newvp = *oldvp
-		case V_FILE:
-			newvp.setFile(oldvp.vFile())
-		case V_NUM:
-			newvp.setNum(oldvp.vNum())
-		case V_COM:
-			newvp.setCom(oldvp.vCom())
-		case V_STR:
-			newvp.setStr(oldvp.vStr())
-		case V_MAT:
-			newvp.setMat(matcopy(oldvp.vMat()))
-		case V_LIST:
-			newvp.setList(listcopy(oldvp.vList()))
-		case V_ASSOC:
-			newvp.setAssoc(assoccopy(oldvp.vAssoc()))
-		case V_OBJ:
-			newvp.setObj(objcopy(oldvp.vObj()))
-		case V_RAND:
-			newvp.setRand(randcopy(oldvp.vRand()))
-		case V_RANDOM:
-			newvp.setRandom(randomcopy(oldvp.vRandom()))
-		case V_CONFIG:
-			newvp.setConfig(configCopy(oldvp.vConfig()))
-		case V_HASH:
-			newvp.setHash(hashCopy(oldvp.vHash()))
-		case V_BLOCK:
-			newvp.setBlock(blkCopy(oldvp.vBlock()))
-		case V_OCTET:
-			newvp.vType = V_NUM
-			newvp.setNum(itoq(int(oldvp.vOctet().get())))
-		case V_NBLOCK:
-			newvp.setNblock(oldvp.vNblock())
-		default:
-			mathError("Copying unknown value type")
-		}
+	switch oldvp.vType {
+	case V_MAT:
+		newvp.setMat(matcopy(oldvp.vMat()))
+	case V_LIST:
+		newvp.setList(listcopy(oldvp.vList()))
+	case V_ASSOC:
+		newvp.setAssoc(assoccopy(oldvp.vAssoc()))
+	case V_OBJ:
+		newvp.setObj(objcopy(oldvp.vObj()))
+	case V_RAND:
+		newvp.setRand(randcopy(oldvp.vRand()))
+	case V_RANDOM:
+		newvp.setRandom(randomcopy(oldvp.vRandom()))
+	case V_CONFIG:
+		newvp.setConfig(configCopy(oldvp.vConfig()))
+	case V_HASH:
+		newvp.setHash(hashCopy(oldvp.vHash()))
+	case V_BLOCK:
+		newvp.setBlock(blkCopy(oldvp.vBlock()))
+	case V_OCTET:
+		newvp.setNum(itoq(int(oldvp.vOctet().get())))
+		newvp.vType = V_NUM
+		newvp.vSubtype = oldvp.vSubtype
+		return
+	default:
+		// Values of the other types share their data.
+		*newvp = *oldvp
+		return
 	}
+	newvp.vType = oldvp.vType
 	newvp.vSubtype = oldvp.vSubtype
 }
 
-// copy2octet: copy the low order 8 bits of a value to an octet
-func copy2octet(vp *Value, op []byte) {
-	var q *Number
-	if vp.vType == V_ADDR {
-		vp = vp.vAddr()
+// lowoctet returns the low order 8 bits of the integer part of a number, in
+// two's complement.
+func lowoctet(q *Number) uint8 {
+	if qisfrac(q) {
+		q = qint(q)
 	}
-	var oval uint8
-	oval = 0
-	var h uint32
+	h := zword(q.num, 0)
+	if qisneg(q) {
+		h = -h
+	}
+	return uint8(h)
+}
+
+// copy2octet stores the low order 8 bits of a value in op[0].  A null value
+// stores nothing.
+func copy2octet(vp *Value, op []byte) {
+	vp = deref(vp)
 	switch vp.vType {
 	case V_NULL:
-		return
-	case V_INT:
-		oval = uint8(vp.vInt() & 0xff)
 	case V_NUM:
-		if qisint(vp.vNum()) {
-			h = zword(vp.vNum().num, 0)
-		} else {
-			q = qint(vp.vNum())
-			h = zword(q.num, 0)
-		}
-		if qisneg(vp.vNum()) {
-			h = -h
-		}
-		oval = uint8(h)
+		op[0] = lowoctet(vp.vNum())
 	case V_COM:
-		if cisint(vp.vCom()) {
-			h = zword(vp.vCom().real.num, 0)
-		} else {
-			q = qint(vp.vCom().real)
-			h = zword(q.num, 0)
-		}
-		if qisneg(vp.vCom().real) {
-			h = -h
-		}
-		oval = uint8(h)
+		op[0] = lowoctet(vp.vCom().real)
 	case V_STR:
-		oval = vp.vStr().at(0)
-	case V_BLOCK:
-		oval = vp.vBlock().data[0]
+		op[0] = vp.vStr().at(0)
 	case V_OCTET:
-		oval = vp.vOctet().get()
-	case V_NBLOCK:
-		if vp.vNblock().blk.data == nil {
-			return
+		op[0] = vp.vOctet().get()
+	case V_BLOCK, V_NBLOCK:
+		if data := blockOf(vp).data; len(data) > 0 {
+			op[0] = data[0]
 		}
-		oval = vp.vNblock().blk.data[0]
 	default:
 		mathError("invalid assignment into an OCTET")
 	}
-	op[0] = oval
 }
 
-// negvalue: Negate an arbitrary value.
-// Result is placed in the indicated location.
+// strOrError returns a string value, or the error e if s is nil.
+func strOrError(s *String, e int) Value {
+	if s == nil {
+		return errorValue(e)
+	}
+	return strValue(s)
+}
+
+// octetValue returns a string of one character.
+func octetValue(c uint8) Value { return strValue(charstring(int(c))) }
+
+// errorOf returns the result of an operation that is not defined for vp:
+// the error e, or vp itself if that is null or an error.
+func errorOf(vp *Value, e int) Value {
+	if vp.vType <= 0 {
+		return Value{vType: vp.vType}
+	}
+	return errorValue(e)
+}
+
+// errorOf2 is errorOf for an operation with two operands.
+func errorOf2(v1, v2 *Value, e int) Value {
+	if v1.vType <= 0 {
+		return Value{vType: v1.vType}
+	}
+	return errorOf(v2, e)
+}
+
+// negvalue stores -vp in vres.
 func negvalue(vp *Value, vres *Value) {
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qneg(vp.vNum()))
-		return
+		*vres = numValue(qneg(vp.vNum()))
 	case V_COM:
-		vres.setCom(cNeg(vp.vCom()))
-		return
+		*vres = comValue(cNeg(vp.vCom()))
 	case V_MAT:
-		vres.setMat(matneg(vp.vMat()))
-		return
+		*vres = matValue(matneg(vp.vMat()))
 	case V_STR:
-		vres.setStr(stringneg(vp.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRNEG)
-		}
-		return
+		*vres = strOrError(stringneg(vp.vStr()), E_STRNEG)
 	case V_OCTET:
-		vres.vType = V_NUM
-		vres.vSubtype = V_NOSUBTYPE
-		vres.setNum(itoq(-int(vp.vOctet().get())))
-		return
+		*vres = numValue(itoq(-int(vp.vOctet().get())))
 	case V_OBJ:
 		*vres = objcall(OBJ_NEG, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		if vp.vType <= 0 {
-			return
-		}
-		*vres = errorValue(E_NEG)
-		return
+		*vres = errorOf(vp, E_NEG)
 	}
 }
 
-// addvalue: Add two arbitrary values together.
-// Result is placed in the indicated location.
+// octetoffset returns the integer n that is added to an octet pointer.
+func octetoffset(q *Number) int {
+	if qisfrac(q) {
+		mathError("Adding non-integer to address")
+	}
+	return qtoi(q)
+}
+
+// addvalue stores v1 + v2 in vres.
 func addvalue(v1 *Value, v2 *Value, vres *Value) {
-	var c *Complex
-	var q *Number
-	var i int
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType == V_LIST {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
+	case TWOVAL(V_NUM, V_NUM):
+		*vres = numValue(qqadd(v1.vNum(), v2.vNum()))
+		return
+	case TWOVAL(V_COM, V_NUM):
+		*vres = comValue(cAddq(v1.vCom(), v2.vNum()))
+		return
+	case TWOVAL(V_NUM, V_COM):
+		*vres = comValue(cAddq(v2.vCom(), v1.vNum()))
+		return
+	case TWOVAL(V_COM, V_COM):
+		*vres = complexValue(cAdd(v1.vCom(), v2.vCom()))
+		return
+	case TWOVAL(V_MAT, V_MAT):
+		*vres = matValue(matadd(v1.vMat(), v2.vMat()))
+		return
+	case TWOVAL(V_STR, V_STR):
+		*vres = strOrError(stringadd(v1.vStr(), v2.vStr()), E_STRADD)
+		return
+	case TWOVAL(V_VPTR, V_NUM), TWOVAL(V_VPTR, V_VPTR):
+		*vres = errorValue(E_INVALID_ADDR_OP)
+		return
+	case TWOVAL(V_OPTR, V_NUM):
+		*vres = Value{vType: V_OPTR, p: v1.vOctet().add(octetoffset(v2.vNum()))}
+		return
+	}
+	switch {
+	case v1.vType == V_LIST:
 		// tmp is declared here: it escapes to the heap.
 		var tmp Value
-		tmp.vType = V_NULL
 		addlistitems(v1.vList(), &tmp)
 		addvalue(&tmp, v2, vres)
-		return
-	}
-	if v2.vType == V_LIST {
+	case v2.vType == V_LIST:
 		copyvalue(v1, vres)
 		addlistitems(v2.vList(), vres)
-		return
-	}
-	if v1.vType == V_NULL {
+	case v1.vType == V_NULL:
 		copyvalue(v2, vres)
-		return
-	}
-	if v2.vType == V_NULL {
+	case v2.vType == V_NULL:
 		copyvalue(v1, vres)
-		return
-	}
-	vres.vType = v1.vType
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
-	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qqadd(v1.vNum(), v2.vNum()))
-		return
-	case TWOVAL(V_COM, V_NUM):
-		vres.setCom(cAddq(v1.vCom(), v2.vNum()))
-		return
-	case TWOVAL(V_NUM, V_COM):
-		vres.setCom(cAddq(v2.vCom(), v1.vNum()))
-		vres.vType = V_COM
-		return
-	case TWOVAL(V_COM, V_COM):
-		vres.setCom(cAdd(v1.vCom(), v2.vCom()))
-		c = vres.vCom()
-		if !cisreal(c) {
-			return
-		}
-		vres.setNum(c.real)
-		vres.vType = V_NUM
-		return
-	case TWOVAL(V_MAT, V_MAT):
-		vres.setMat(matadd(v1.vMat(), v2.vMat()))
-		return
-	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringadd(v1.vStr(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRADD)
-		}
-		return
-	case TWOVAL(V_VPTR, V_NUM):
-		*vres = errorValue(E_INVALID_ADDR_OP)
-		return
-	case TWOVAL(V_VPTR, V_VPTR):
-		*vres = errorValue(E_INVALID_ADDR_OP)
-		return
-	case TWOVAL(V_OPTR, V_NUM):
-		q = v2.vNum()
-		if qisfrac(q) {
-			mathError("Adding non-integer to address")
-		}
-		i = qtoi(q)
-		vres.setOctet(v1.vOctet().add(i))
-		vres.vType = V_OPTR
-		return
-	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
-			if v1.vType < 0 {
-				return
-			}
-			if v2.vType > 0 {
-				*vres = errorValue(E_ADD)
-			} else {
-				vres.vType = v2.vType
-			}
-			return
-		}
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_ADD, v1, v2, NULL_VALUE)
-		return
+	default:
+		*vres = errorOf2(v1, v2, E_ADD)
 	}
 }
 
-// subvalue: Subtract one arbitrary value from another one.
-// Result is placed in the indicated location.
+// subvalue stores v1 - v2 in vres.
 func subvalue(v1 *Value, v2 *Value, vres *Value) {
-	var c *Complex
-	var q *Number
-	var i int
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qsub(v1.vNum(), v2.vNum()))
-		return
+		*vres = numValue(qsub(v1.vNum(), v2.vNum()))
 	case TWOVAL(V_COM, V_NUM):
-		vres.setCom(cSubq(v1.vCom(), v2.vNum()))
-		return
+		*vres = comValue(cSubq(v1.vCom(), v2.vNum()))
 	case TWOVAL(V_NUM, V_COM):
-		c = cSubq(v2.vCom(), v1.vNum())
-		vres.vType = V_COM
-		vres.setCom(cNeg(c))
-		return
+		*vres = comValue(cNeg(cSubq(v2.vCom(), v1.vNum())))
 	case TWOVAL(V_COM, V_COM):
-		vres.setCom(cSub(v1.vCom(), v2.vCom()))
-		c = vres.vCom()
-		if !cisreal(c) {
-			return
-		}
-		vres.setNum(c.real)
-		vres.vType = V_NUM
-		return
+		*vres = complexValue(cSub(v1.vCom(), v2.vCom()))
 	case TWOVAL(V_MAT, V_MAT):
-		vres.setMat(matsub(v1.vMat(), v2.vMat()))
-		return
+		*vres = matValue(matsub(v1.vMat(), v2.vMat()))
 	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringsub(v1.vStr(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRSUB)
-		}
-		return
+		*vres = strOrError(stringsub(v1.vStr(), v2.vStr()), E_STRSUB)
 	case TWOVAL(V_VPTR, V_NUM):
 		*vres = errorValue(E_INVALID_ADDR_OP)
-		return
 	case TWOVAL(V_OPTR, V_NUM):
-		q = v2.vNum()
-		if qisfrac(q) {
-			mathError("Adding non-integer to address")
-		}
-		i = qtoi(q)
-		vres.setOctet(v1.vOctet().add(-i))
-		vres.vType = V_OPTR
-		return
+		*vres = Value{vType: V_OPTR, p: v1.vOctet().add(-octetoffset(v2.vNum()))}
 	case TWOVAL(V_VPTR, V_VPTR):
-		vres.vType = V_NUM
-		vres.setNum(itoq(vdiff(v1.vAddr(), v2.vAddr())))
-		return
+		*vres = numValue(itoq(vdiff(v1.vAddr(), v2.vAddr())))
 	case TWOVAL(V_OPTR, V_OPTR):
-		vres.vType = V_NUM
-		vres.setNum(itoq(v1.vOctet().diff(v2.vOctet())))
-		return
+		*vres = numValue(itoq(v1.vOctet().diff(v2.vOctet())))
 	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
-			if v1.vType <= 0 {
-				return
-			}
-			if v2.vType <= 0 {
-				vres.vType = v2.vType
-				return
-			}
-			*vres = errorValue(E_SUB)
-			return
+		if v1.vType == V_OBJ || v2.vType == V_OBJ {
+			*vres = objcall(OBJ_SUB, v1, v2, NULL_VALUE)
+		} else {
+			*vres = errorOf2(v1, v2, E_SUB)
 		}
-		*vres = objcall(OBJ_SUB, v1, v2, NULL_VALUE)
-		return
 	}
 }
 
-// mulvalue: Multiply two arbitrary values together.
-// Result is placed in the indicated location.
+// mulvalue stores v1 * v2 in vres.
 func mulvalue(v1 *Value, v2 *Value, vres *Value) {
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qmul(v1.vNum(), v2.vNum()))
-		return
+		*vres = numValue(qmul(v1.vNum(), v2.vNum()))
 	case TWOVAL(V_COM, V_NUM):
-		vres.setCom(cMulq(v1.vCom(), v2.vNum()))
+		*vres = complexValue(cMulq(v1.vCom(), v2.vNum()))
 	case TWOVAL(V_NUM, V_COM):
-		vres.setCom(cMulq(v2.vCom(), v1.vNum()))
-		vres.vType = V_COM
+		*vres = complexValue(cMulq(v2.vCom(), v1.vNum()))
 	case TWOVAL(V_COM, V_COM):
-		vres.setCom(cMul(v1.vCom(), v2.vCom()))
+		*vres = complexValue(cMul(v1.vCom(), v2.vCom()))
 	case TWOVAL(V_MAT, V_MAT):
-		vres.setMat(matmul(v1.vMat(), v2.vMat()))
-		return
+		*vres = matValue(matmul(v1.vMat(), v2.vMat()))
 	case TWOVAL(V_MAT, V_NUM), TWOVAL(V_MAT, V_COM):
-		vres.setMat(matmulval(v1.vMat(), v2))
-		return
+		*vres = matValue(matmulval(v1.vMat(), v2))
 	case TWOVAL(V_NUM, V_MAT), TWOVAL(V_COM, V_MAT):
-		vres.setMat(matmulval(v2.vMat(), v1))
-		vres.vType = V_MAT
-		return
+		*vres = matValue(matmulval(v2.vMat(), v1))
 	case TWOVAL(V_NUM, V_STR):
-		vres.vType = V_STR
-		vres.setStr(stringmul(v1.vNum(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRMUL)
-		}
-		return
+		*vres = strOrError(stringmul(v1.vNum(), v2.vStr()), E_STRMUL)
 	case TWOVAL(V_STR, V_NUM):
-		vres.setStr(stringmul(v2.vNum(), v1.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRMUL)
-		}
-		return
+		*vres = strOrError(stringmul(v2.vNum(), v1.vStr()), E_STRMUL)
 	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
-			if v1.vType <= 0 {
-				return
-			}
-			if v2.vType <= 0 {
-				vres.vType = v2.vType
-				return
-			}
-			*vres = errorValue(E_MUL)
-			return
+		if v1.vType == V_OBJ || v2.vType == V_OBJ {
+			*vres = objcall(OBJ_MUL, v1, v2, NULL_VALUE)
+		} else {
+			*vres = errorOf2(v1, v2, E_MUL)
 		}
-		*vres = objcall(OBJ_MUL, v1, v2, NULL_VALUE)
-		return
-	}
-	c := vres.vCom()
-	if cisreal(c) {
-		vres.setNum(c.real)
-		vres.vType = V_NUM
 	}
 }
 
-// squarevalue: Square an arbitrary value.
-// Result is placed in the indicated location.
+// squarevalue stores the square of vp in vres.
 func squarevalue(vp *Value, vres *Value) {
-	var c *Complex
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qsquare(vp.vNum()))
-		return
+		*vres = numValue(qsquare(vp.vNum()))
 	case V_COM:
-		vres.setCom(cSquare(vp.vCom()))
-		c = vres.vCom()
-		if !cisreal(c) {
-			return
-		}
-		vres.setNum(c.real)
-		vres.vType = V_NUM
-		return
+		*vres = complexValue(cSquare(vp.vCom()))
 	case V_MAT:
-		vres.setMat(matsquare(vp.vMat()))
-		return
+		*vres = matValue(matsquare(vp.vMat()))
 	case V_OBJ:
 		*vres = objcall(OBJ_SQUARE, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		if vp.vType <= 0 {
-			vres.vType = vp.vType
-			return
-		}
-		*vres = errorValue(E_SQUARE)
-		return
+		*vres = errorOf(vp, E_SQUARE)
 	}
 }
 
-// invertvalue: Invert an arbitrary value.
-// Result is placed in the indicated location.
+// invertvalue stores 1/vp in vres.  The inverse of the error of a division
+// by zero is zero.
 func invertvalue(vp *Value, vres *Value) {
-	var q1 *Number
-	var q2 *Number
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
 		if qiszero(vp.vNum()) {
 			*vres = errorValue(E_DIVBYZERO)
 		} else {
-			vres.setNum(qinv(vp.vNum()))
+			*vres = numValue(qinv(vp.vNum()))
 		}
-		return
 	case V_COM:
-		vres.setCom(cInv(vp.vCom()))
-		return
+		*vres = comValue(cInv(vp.vCom()))
 	case V_MAT:
-		vres.setMat(matinv(vp.vMat()))
-		return
+		*vres = matValue(matinv(vp.vMat()))
 	case V_OCTET:
-		if vp.vOctet().get() == 0 {
+		if c := vp.vOctet().get(); c == 0 {
 			*vres = errorValue(E_DIVBYZERO)
-			return
+		} else {
+			*vres = numValue(qinv(itoq(int(c))))
 		}
-		q1 = itoq(int(vp.vOctet().get()))
-		q2 = qinv(q1)
-		vres.setNum(q2)
-		vres.vType = V_NUM
-		return
 	case V_OBJ:
 		*vres = objcall(OBJ_INV, vp, NULL_VALUE, NULL_VALUE)
-		return
+	case -E_DIVBYZERO:
+		*vres = numValue(qzero)
 	default:
-		if vp.vType == -E_DIVBYZERO {
-			vres.vType = V_NUM
-			vres.setNum(qzero)
-			return
-		}
-		if vp.vType <= 0 {
-			return
-		}
-		*vres = errorValue(E_INV)
-		return
+		*vres = errorOf(vp, E_INV)
 	}
 }
 
-// andvalue: "AND" two arbitrary values together.
-// Result is placed in the indicated location.
+// andvalue stores the bitwise and of two values in vres.
 func andvalue(v1 *Value, v2 *Value, vres *Value) {
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType == V_NULL {
-		copyvalue(v2, vres)
-		return
-	}
-	if v2.vType == V_NULL {
-		copyvalue(v1, vres)
-		return
-	}
-	vres.vType = v1.vType
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qand(v1.vNum(), v2.vNum()))
+		*vres = numValue(qand(v1.vNum(), v2.vNum()))
 		return
 	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringand(v1.vStr(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRAND)
-		}
+		*vres = strOrError(stringand(v1.vStr(), v2.vStr()), E_STRAND)
 		return
 	case TWOVAL(V_OCTET, V_OCTET):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & v2.vOctet().get())))
+		*vres = octetValue(v1.vOctet().get() & v2.vOctet().get())
 		return
 	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) & v2.vOctet().get())))
+		*vres = octetValue(v1.vStr().at(0) & v2.vOctet().get())
 		return
 	case TWOVAL(V_OCTET, V_STR):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & v2.vStr().at(0))))
+		*vres = octetValue(v1.vOctet().get() & v2.vStr().at(0))
 		return
-	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
-			if v1.vType < 0 {
-				return
-			}
-			if v2.vType < 0 {
-				vres.vType = v2.vType
-				return
-			}
-			*vres = errorValue(E_AND)
-			return
-		}
+	}
+	switch {
+	case v1.vType == V_NULL:
+		copyvalue(v2, vres)
+	case v2.vType == V_NULL:
+		copyvalue(v1, vres)
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_AND, v1, v2, NULL_VALUE)
-		return
-	}
-}
-
-// orvalue: "OR" two arbitrary values together.
-// Result is placed in the indicated location.
-func orvalue(v1 *Value, v2 *Value, vres *Value) {
-	if v1.vType == V_NULL {
-		copyvalue(v2, vres)
-		return
-	}
-	if v2.vType == V_NULL {
-		copyvalue(v1, vres)
-		return
-	}
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
-	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qor(v1.vNum(), v2.vNum()))
-		return
-	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringor(v1.vStr(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STROR)
-		}
-		return
-	case TWOVAL(V_OCTET, V_OCTET):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() | v2.vOctet().get())))
-		return
-	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) | v2.vOctet().get())))
-		return
-	case TWOVAL(V_OCTET, V_STR):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() | v2.vStr().at(0))))
-		return
 	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
-			if v1.vType < 0 {
-				return
-			}
-			if v2.vType < 0 {
-				vres.vType = v2.vType
-				return
-			}
-			*vres = errorValue(E_OR)
-			return
-		}
-		*vres = objcall(OBJ_OR, v1, v2, NULL_VALUE)
-		return
+		*vres = errorOf2(v1, v2, E_AND)
 	}
 }
 
-// xorvalue: "~" two values, returns the "symmetric difference" bitwise xor(v1, v2) for
-// strings, octets and real numbers, and a user-defined function if at least
-// one of v1 and v2 is an object.
-func xorvalue(v1 *Value, v2 *Value, vres *Value) {
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+// orvalue stores the bitwise or of two values in vres.
+func orvalue(v1 *Value, v2 *Value, vres *Value) {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qxor(v1.vNum(), v2.vNum()))
+		*vres = numValue(qor(v1.vNum(), v2.vNum()))
 		return
 	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringxor(v1.vStr(), v2.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRDIFF)
-		}
-		return
-	case TWOVAL(V_STR, V_OCTET):
-		if uint64(len(v1.vStr().sStr)) != 0 {
-			vres.setStr(stringcopy(v1.vStr()))
-			vres.vStr().sStr[0] ^= v2.vOctet().get()
-		} else {
-			vres.setStr(charstring(int(v2.vOctet().get())))
-		}
-		return
-	case TWOVAL(V_OCTET, V_STR):
-		if uint64(len(v2.vStr().sStr)) != 0 {
-			vres.setStr(stringcopy(v2.vStr()))
-			vres.vStr().sStr[0] ^= v1.vOctet().get()
-		} else {
-			vres.setStr(charstring(int(v1.vOctet().get())))
-		}
+		*vres = strOrError(stringor(v1.vStr(), v2.vStr()), E_STROR)
 		return
 	case TWOVAL(V_OCTET, V_OCTET):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() ^ v2.vOctet().get())))
+		*vres = octetValue(v1.vOctet().get() | v2.vOctet().get())
 		return
+	case TWOVAL(V_STR, V_OCTET):
+		*vres = octetValue(v1.vStr().at(0) | v2.vOctet().get())
+		return
+	case TWOVAL(V_OCTET, V_STR):
+		*vres = octetValue(v1.vOctet().get() | v2.vStr().at(0))
+		return
+	}
+	switch {
+	case v1.vType == V_NULL:
+		copyvalue(v2, vres)
+	case v2.vType == V_NULL:
+		copyvalue(v1, vres)
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
+		*vres = objcall(OBJ_OR, v1, v2, NULL_VALUE)
+	default:
+		*vres = errorOf2(v1, v2, E_OR)
+	}
+}
+
+// stringxoroctet returns a copy of a string with its first character xored
+// with c.
+func stringxoroctet(s *String, c uint8) *String {
+	if len(s.sStr) == 0 {
+		return charstring(int(c))
+	}
+	s = stringcopy(s)
+	s.sStr[0] ^= c
+	return s
+}
+
+// xorvalue stores v1 ~ v2 in vres, the bitwise exclusive or for strings,
+// octets and real numbers.
+func xorvalue(v1 *Value, v2 *Value, vres *Value) {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
+	case TWOVAL(V_NUM, V_NUM):
+		*vres = numValue(qxor(v1.vNum(), v2.vNum()))
+	case TWOVAL(V_STR, V_STR):
+		*vres = strOrError(stringxor(v1.vStr(), v2.vStr()), E_STRDIFF)
+	case TWOVAL(V_STR, V_OCTET):
+		*vres = strValue(stringxoroctet(v1.vStr(), v2.vOctet().get()))
+	case TWOVAL(V_OCTET, V_STR):
+		// C forgets to set the type of its string result, which so becomes
+		// an octet of unrelated memory.  Here that is the octet 0.
+		*vres = Value{vType: V_OCTET, p: Octet{}}
+	case TWOVAL(V_OCTET, V_OCTET):
+		*vres = octetValue(v1.vOctet().get() ^ v2.vOctet().get())
 	default:
 		if v1.vType == V_OBJ || v2.vType == V_OBJ {
 			*vres = objcall(OBJ_XOR, v1, v2, NULL_VALUE)
@@ -694,53 +442,35 @@ func xorvalue(v1 *Value, v2 *Value, vres *Value) {
 	}
 }
 
-// hashopvalue: "#" two values - abs(v1-v2) for numbers, user-defined for objects
+// hashopvalue stores v1 # v2 in vres, abs(v1 - v2) for numbers.
 func hashopvalue(v1 *Value, v2 *Value, vres *Value) {
-	var q *Number
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
-	case TWOVAL(V_NUM, V_NUM):
-		q = qsub(v1.vNum(), v2.vNum())
-		vres.setNum(qqabs(q))
-		return
+	switch {
+	case v1.vType == V_NUM && v2.vType == V_NUM:
+		*vres = numValue(qqabs(qsub(v1.vNum(), v2.vNum())))
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
+		*vres = objcall(OBJ_HASHOP, v1, v2, NULL_VALUE)
 	default:
-		if v1.vType == V_OBJ || v2.vType == V_OBJ {
-			*vres = objcall(OBJ_HASHOP, v1, v2, NULL_VALUE)
-		} else {
-			*vres = errorValue(E_HASHOP)
-		}
+		*vres = errorValue(E_HASHOP)
 	}
 }
 
+// compvalue stores ~vp in vres, the bitwise complement.
 func compvalue(vp *Value, vres *Value) {
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qcomp(vp.vNum()))
-		return
+		*vres = numValue(qcomp(vp.vNum()))
 	case V_STR:
-		vres.setStr(stringcomp(vp.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRCOMP)
-		}
-		return
+		*vres = strOrError(stringcomp(vp.vStr()), E_STRCOMP)
 	case V_OCTET:
-		vres.vType = V_STR
-		vres.setStr(charstring(int(^vp.vOctet().get())))
-		return
+		*vres = octetValue(^vp.vOctet().get())
 	case V_OBJ:
 		*vres = objcall(OBJ_COMP, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
 		*vres = errorValue(E_COMP)
 	}
 }
 
-// backslashvalue: "\" a value, user-defined only
+// backslashvalue stores \vp in vres, which is defined by users only.
 func backslashvalue(vp *Value, vres *Value) {
 	if vp.vType == V_OBJ {
 		*vres = objcall(OBJ_BACKSLASH, vp, NULL_VALUE, NULL_VALUE)
@@ -749,31 +479,19 @@ func backslashvalue(vp *Value, vres *Value) {
 	}
 }
 
-// setminusvalue: "\" two values, for strings performs bitwise "AND-NOT" operation
-// User defined for objects
+// setminusvalue stores v1 \ v2 in vres, the bitwise and-not.
 func setminusvalue(v1 *Value, v2 *Value, vres *Value) {
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qandnot(v1.vNum(), v2.vNum()))
-		return
+		*vres = numValue(qandnot(v1.vNum(), v2.vNum()))
 	case TWOVAL(V_STR, V_STR):
-		vres.setStr(stringdiff(v1.vStr(), v2.vStr()))
-		return
+		*vres = strValue(stringdiff(v1.vStr(), v2.vStr()))
 	case TWOVAL(V_STR, V_OCTET):
-		vres.setStr(charstring(int(v1.vStr().at(0) & ^v2.vOctet().get())))
-		return
+		*vres = octetValue(v1.vStr().at(0) &^ v2.vOctet().get())
 	case TWOVAL(V_OCTET, V_STR):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & ^v2.vStr().at(0))))
-		return
+		*vres = octetValue(v1.vOctet().get() &^ v2.vStr().at(0))
 	case TWOVAL(V_OCTET, V_OCTET):
-		vres.vType = V_STR
-		vres.setStr(charstring(int(v1.vOctet().get() & ^v2.vOctet().get())))
-		return
+		*vres = octetValue(v1.vOctet().get() &^ v2.vOctet().get())
 	default:
 		if v1.vType == V_OBJ || v2.vType == V_OBJ {
 			*vres = objcall(OBJ_SETMINUS, v1, v2, NULL_VALUE)
@@ -783,42 +501,39 @@ func setminusvalue(v1 *Value, v2 *Value, vres *Value) {
 	}
 }
 
-// contentvalue: "#" a value, for strings and octets returns the number of nonzero bits
-// in the value; user-defined for an object
+// contentvalue stores #vp in vres, the number of nonzero bits.
 func contentvalue(vp *Value, vres *Value) {
-	var u uint8
-	vres.vType = V_NUM
-	vres.vSubtype = V_NOSUBTYPE
-	count := 0
 	switch vp.vType {
 	case V_STR:
-		count = stringcontent(vp.vStr())
+		*vres = numValue(itoq(stringcontent(vp.vStr())))
 	case V_OCTET:
-		for u = vp.vOctet().get(); u != 0; u >>= 1 {
-			count += int(u & 1)
-		}
+		*vres = numValue(itoq(bits.OnesCount8(vp.vOctet().get())))
 	case V_NUM:
-		count = zpopcnt(vp.vNum().num, 1)
+		*vres = numValue(itoq(zpopcnt(vp.vNum().num, 1)))
 	case V_OBJ:
 		*vres = objcall(OBJ_CONTENT, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
 		*vres = errorValue(E_CONTENT)
-		return
 	}
-	vres.setNum(itoq(count))
 }
 
-// apprvalue: Approximate numbers by multiples of v2 using rounding criterion v3.
-// Result is placed in the indicated location.
+// intarg returns an optional integer argument, def if it is null.  It
+// reports whether the argument is valid.
+func intarg(vp *Value, def int) (int, bool) {
+	switch {
+	case vp.vType == V_NULL:
+		return def, true
+	case vp.vType == V_NUM && qisint(vp.vNum()):
+		return qtoi(vp.vNum()), true
+	}
+	return 0, false
+}
+
+// apprvalue approximates v1 by multiples of v2 using rounding criterion v3,
+// and stores the result in vres.
 func apprvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var q1 *Number
-	var q2 *Number
-	var c *Complex
-	R := 0
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
+		*vres = Value{vType: v1.vType}
 		return
 	}
 	var e *Number
@@ -831,16 +546,8 @@ func apprvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		*vres = errorValue(E_APPR_2)
 		return
 	}
-	switch v3.vType {
-	case V_NUM:
-		if qisfrac(v3.vNum()) {
-			*vres = errorValue(E_APPR_3)
-			return
-		}
-		R = qtoi(v3.vNum())
-	case V_NULL:
-		R = conf.appr
-	default:
+	rnd, ok := intarg(v3, conf.appr)
+	if !ok {
 		*vres = errorValue(E_APPR_3)
 		return
 	}
@@ -850,425 +557,250 @@ func apprvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 	}
 	switch v1.vType {
 	case V_NUM:
-		vres.setNum(qmappr(v1.vNum(), e, R))
-		return
+		*vres = numValue(qmappr(v1.vNum(), e, rnd))
 	case V_MAT:
-		vres.setMat(matappr(v1.vMat(), v2, v3))
-		return
+		*vres = matValue(matappr(v1.vMat(), v2, v3))
 	case V_LIST:
-		vres.setList(listappr(v1.vList(), v2, v3))
-		return
+		*vres = listValue(listappr(v1.vList(), v2, v3))
 	case V_COM:
-		q1 = qmappr(v1.vCom().real, e, R)
-		q2 = qmappr(v1.vCom().imag, e, R)
-		if qiszero(q2) {
-			vres.vType = V_NUM
-			vres.setNum(q1)
-			return
-		}
-		c = comalloc()
-		c.real = q1
-		c.imag = q2
-		vres.setCom(c)
-		return
+		c := v1.vCom()
+		*vres = complexValue(&Complex{qmappr(c.real, e, rnd), qmappr(c.imag, e, rnd)})
 	default:
 		*vres = errorValue(E_APPR_1)
-		return
 	}
 }
 
-// roundvalue: Round numbers to number of decimals specified by v2, type of rounding
-// specified by v3.  Result placed in location vres.
+// roundvalue rounds v1 to v2 decimals with the type of rounding v3, and
+// stores the result in vres.
 func roundvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var q1 *Number
-	var q2 *Number
-	var c *Complex
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType == V_MAT {
-		vres.setMat(matround(v1.vMat(), v2, v3))
+	switch {
+	case v1.vType == V_MAT:
+		*vres = matValue(matround(v1.vMat(), v2, v3))
 		return
-	}
-	if v1.vType == V_LIST {
-		vres.setList(listround(v1.vList(), v2, v3))
+	case v1.vType == V_LIST:
+		*vres = listValue(listround(v1.vList(), v2, v3))
 		return
-	}
-	if v1.vType == V_OBJ || v2.vType == V_OBJ {
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_ROUND, v1, v2, v3)
 		return
 	}
-	places := 0
-	switch v2.vType {
-	case V_NUM:
-		if qisfrac(v2.vNum()) {
-			*vres = errorValue(E_ROUND_2)
-			return
-		}
-		places = qtoi(v2.vNum())
-	case V_NULL:
-	default:
+	places, ok := intarg(v2, 0)
+	if !ok {
 		*vres = errorValue(E_ROUND_2)
 		return
 	}
-	rnd := 0
-	switch v3.vType {
-	case V_NUM:
-		if qisfrac(v3.vNum()) {
-			*vres = errorValue(E_ROUND_3)
-			return
-		}
-		rnd = qtoi(v3.vNum())
-	case V_NULL:
-		rnd = conf.round
-	default:
+	rnd, ok := intarg(v3, conf.round)
+	if !ok {
 		*vres = errorValue(E_ROUND_3)
 		return
 	}
 	switch v1.vType {
 	case V_NUM:
-		vres.setNum(qround(v1.vNum(), places, rnd))
-		return
+		*vres = numValue(qround(v1.vNum(), places, rnd))
 	case V_COM:
-		q1 = qround(v1.vCom().real, places, rnd)
-		q2 = qround(v1.vCom().imag, places, rnd)
-		if qiszero(q2) {
-			vres.vType = V_NUM
-			vres.setNum(q1)
-			return
-		}
-		c = comalloc()
-		c.real = q1
-		c.imag = q2
-		vres.setCom(c)
-		return
+		c := v1.vCom()
+		*vres = complexValue(&Complex{qround(c.real, places, rnd), qround(c.imag, places, rnd)})
 	default:
-		if v1.vType <= 0 {
-			return
-		}
-		*vres = errorValue(E_ROUND_1)
-		return
+		*vres = errorOf(v1, E_ROUND_1)
 	}
 }
 
-// broundvalue: Round numbers to number of binary digits specified by v2, type of rounding
-// specified by v3.  Result placed in location vres.
+// broundvalue rounds v1 to v2 binary digits with the type of rounding v3, and
+// stores the result in vres.
 func broundvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var q1 *Number
-	var q2 *Number
-	var c *Complex
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType == V_MAT {
-		vres.setMat(matbround(v1.vMat(), v2, v3))
+	switch {
+	case v1.vType == V_MAT:
+		*vres = matValue(matbround(v1.vMat(), v2, v3))
 		return
-	}
-	if v1.vType == V_LIST {
-		vres.setList(listbround(v1.vList(), v2, v3))
+	case v1.vType == V_LIST:
+		*vres = listValue(listbround(v1.vList(), v2, v3))
 		return
-	}
-	if v1.vType == V_OBJ || v2.vType == V_OBJ {
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_BROUND, v1, v2, v3)
 		return
 	}
-	places := 0
-	switch v2.vType {
-	case V_NUM:
-		if qisfrac(v2.vNum()) {
-			*vres = errorValue(E_BROUND_2)
-			return
-		}
-		places = qtoi(v2.vNum())
-	case V_NULL:
-	default:
+	places, ok := intarg(v2, 0)
+	if !ok {
 		*vres = errorValue(E_BROUND_2)
 		return
 	}
-	rnd := 0
-	switch v3.vType {
-	case V_NUM:
-		if qisfrac(v3.vNum()) {
-			*vres = errorValue(E_BROUND_3)
-			return
-		}
-		rnd = qtoi(v3.vNum())
-	case V_NULL:
-		rnd = conf.round
-	default:
+	rnd, ok := intarg(v3, conf.round)
+	if !ok {
 		*vres = errorValue(E_BROUND_3)
 		return
 	}
 	switch v1.vType {
 	case V_NUM:
-		vres.setNum(qbround(v1.vNum(), places, rnd))
-		return
+		*vres = numValue(qbround(v1.vNum(), places, rnd))
 	case V_COM:
-		q1 = qbround(v1.vCom().real, places, rnd)
-		q2 = qbround(v1.vCom().imag, places, rnd)
-		if qiszero(q2) {
-			vres.vType = V_NUM
-			vres.setNum(q1)
-			return
-		}
-		c = comalloc()
-		c.real = q1
-		c.imag = q2
-		vres.setCom(c)
-		return
+		c := v1.vCom()
+		*vres = complexValue(&Complex{qbround(c.real, places, rnd), qbround(c.imag, places, rnd)})
 	default:
-		if v1.vType <= 0 {
-			return
-		}
-		*vres = errorValue(E_BROUND_1)
-		return
+		*vres = errorOf(v1, E_BROUND_1)
 	}
 }
 
-// intvalue: Take the integer part of an arbitrary value.
-// Result is placed in the indicated location.
+// intvalue stores the integer part of vp in vres.
 func intvalue(vp *Value, vres *Value) {
-	var c *Complex
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		if qisint(vp.vNum()) {
-			vres.setNum(vp.vNum())
-		} else {
-			vres.setNum(qint(vp.vNum()))
+		q := vp.vNum()
+		if qisfrac(q) {
+			q = qint(q)
 		}
-		return
+		*vres = numValue(q)
 	case V_COM:
-		if cisint(vp.vCom()) {
-			vres.setCom(vp.vCom())
-			return
+		if c := vp.vCom(); cisint(c) {
+			*vres = comValue(c)
+		} else {
+			*vres = complexValue(cInt(c))
 		}
-		vres.setCom(cInt(vp.vCom()))
-		c = vres.vCom()
-		if cisreal(c) {
-			vres.setNum(c.real)
-			vres.vType = V_NUM
-		}
-		return
 	case V_MAT:
-		vres.setMat(matint(vp.vMat()))
-		return
+		*vres = matValue(matint(vp.vMat()))
 	case V_OBJ:
 		*vres = objcall(OBJ_INT, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		if vp.vType <= 0 {
-			return
-		}
-		*vres = errorValue(E_INT)
-		return
+		*vres = errorOf(vp, E_INT)
 	}
 }
 
-// fracvalue: Take the fractional part of an arbitrary value.
-// Result is placed in the indicated location.
+// fracvalue stores the fractional part of vp in vres.
 func fracvalue(vp *Value, vres *Value) {
-	var c *Complex
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		if qisint(vp.vNum()) {
-			vres.setNum(qzero)
-		} else {
-			vres.setNum(qfrac(vp.vNum()))
+		q := qzero
+		if qisfrac(vp.vNum()) {
+			q = qfrac(vp.vNum())
 		}
-		return
+		*vres = numValue(q)
 	case V_COM:
-		if cisint(vp.vCom()) {
-			vres.setNum(qzero)
-			vres.vType = V_NUM
-			return
+		if c := vp.vCom(); cisint(c) {
+			*vres = numValue(qzero)
+		} else {
+			*vres = complexValue(cFrac(c))
 		}
-		vres.setCom(cFrac(vp.vCom()))
-		c = vres.vCom()
-		if cisreal(c) {
-			vres.setNum(c.real)
-			vres.vType = V_NUM
-		}
-		return
 	case V_MAT:
-		vres.setMat(matfrac(vp.vMat()))
-		return
+		*vres = matValue(matfrac(vp.vMat()))
 	case V_OBJ:
 		*vres = objcall(OBJ_FRAC, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
 		if vp.vType < 0 {
-			return
+			*vres = Value{vType: vp.vType}
+		} else {
+			*vres = errorValue(E_FRAC)
 		}
-		*vres = errorValue(E_FRAC)
-		return
 	}
 }
 
-// incvalue: Increment an arbitrary value by one.
-// Result is placed in the indicated location.
+// incvalue stores vp + 1 in vres, with the subtype of vp.
 func incvalue(vp *Value, vres *Value) {
-	vres.vType = vp.vType
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qinc(vp.vNum()))
+		*vres = numValue(qinc(vp.vNum()))
 	case V_COM:
-		vres.setCom(cAddq(vp.vCom(), qone))
+		*vres = comValue(cAddq(vp.vCom(), qone))
 	case V_OBJ:
 		*vres = objcall(OBJ_INC, vp, NULL_VALUE, NULL_VALUE)
 	case V_OCTET:
-		vres.vOctet().set(vp.vOctet().get() + 1)
+		// C writes to an uninitialized pointer here.
+		*vres = Value{vType: V_OCTET, p: Octet{}}
 	case V_OPTR:
-		vres.setOctet(vp.vOctet().add(1))
+		*vres = Value{vType: V_OPTR, p: vp.vOctet().add(1)}
 	case V_VPTR:
 		*vres = errorValue(E_INVALID_ADDR_OP)
 	default:
-		if vp.vType > 0 {
-			*vres = errorValue(E_INCV)
-		}
+		*vres = errorOf(vp, E_INCV)
 	}
 	vres.vSubtype = vp.vSubtype
 }
 
-// decvalue: Decrement an arbitrary value by one.
-// Result is placed in the indicated location.
+// decvalue stores vp - 1 in vres, with the subtype of vp.
 func decvalue(vp *Value, vres *Value) {
-	vres.vType = vp.vType
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qdec(vp.vNum()))
+		*vres = numValue(qdec(vp.vNum()))
 	case V_COM:
-		vres.setCom(cAddq(vp.vCom(), qnegone))
+		*vres = comValue(cAddq(vp.vCom(), qnegone))
 	case V_OBJ:
 		*vres = objcall(OBJ_DEC, vp, NULL_VALUE, NULL_VALUE)
 	case V_OCTET:
-		vres.vOctet().set(vp.vOctet().get() - 1)
+		// C writes to an uninitialized pointer here.
+		*vres = Value{vType: V_OCTET, p: Octet{}}
 	case V_OPTR:
-		vres.setOctet(vp.vOctet().add(-1))
+		*vres = Value{vType: V_OPTR, p: vp.vOctet().add(-1)}
 	case V_VPTR:
 		*vres = errorValue(E_INVALID_ADDR_OP)
 	default:
-		if vp.vType >= 0 {
+		if vp.vType < 0 {
+			*vres = Value{vType: vp.vType}
+		} else {
 			*vres = errorValue(E_DECV)
 		}
 	}
 	vres.vSubtype = vp.vSubtype
 }
 
-// conjvalue: Produce the 'conjugate' of an arbitrary value.
-// Result is placed in the indicated location.
-// (Example: complex conjugate.)
+// conjvalue stores the conjugate of vp in vres.
 func conjvalue(vp *Value, vres *Value) {
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(vp.vNum())
-		return
+		*vres = numValue(vp.vNum())
 	case V_COM:
-		vres.setCom(comalloc())
-		vres.vCom().real = vp.vCom().real
-		vres.vCom().imag = qneg(vp.vCom().imag)
-		return
+		*vres = comValue(&Complex{vp.vCom().real, qneg(vp.vCom().imag)})
 	case V_MAT:
-		vres.setMat(matconj(vp.vMat()))
-		return
+		*vres = matValue(matconj(vp.vMat()))
 	case V_OBJ:
 		*vres = objcall(OBJ_CONJ, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		if vp.vType <= 0 {
-			vres.vType = vp.vType
-			return
-		}
-		*vres = errorValue(E_CONJ)
-		return
+		*vres = errorOf(vp, E_CONJ)
 	}
 }
 
-// sqrtvalue: Take the square root of an arbitrary value within the specified error.
-// Result is placed in the indicated location.
+// sqrtvalue stores the square root of v1 in vres.  The result is a multiple
+// of v2, rounded as v3 specifies.
 func sqrtvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var q *Number
-	var tmp *Number
-	var c *Complex
-	var R int
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		*vres = objcall(OBJ_SQRT, v1, v2, v3)
 		return
 	}
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
-		vres.vType = v1.vType
+		*vres = Value{vType: v1.vType}
 		return
 	}
-	if v2.vType == V_NULL {
-		q = conf.epsilon
-	} else {
+	epsilon := conf.epsilon
+	if v2.vType != V_NULL {
 		if v2.vType != V_NUM || qiszero(v2.vNum()) {
 			*vres = errorValue(E_SQRT_2)
 			return
 		}
-		q = v2.vNum()
+		epsilon = v2.vNum()
 	}
-	if v3.vType == V_NULL {
-		R = conf.sqrt
-	} else {
-		if v3.vType != V_NUM || qisfrac(v3.vNum()) {
-			*vres = errorValue(E_SQRT_3)
-			return
-		}
-		R = qtoi(v3.vNum())
+	rnd, ok := intarg(v3, conf.sqrt)
+	if !ok {
+		*vres = errorValue(E_SQRT_3)
+		return
 	}
 	switch v1.vType {
 	case V_NUM:
-		if !qisneg(v1.vNum()) {
-			vres.setNum(qsqrt(v1.vNum(), q, R))
-			return
+		if q := v1.vNum(); qisneg(q) {
+			*vres = complexValue(&Complex{qzero, qsqrt(qneg(q), epsilon, rnd)})
+		} else {
+			*vres = numValue(qsqrt(q, epsilon, rnd))
 		}
-		tmp = qneg(v1.vNum())
-		c = comalloc()
-		c.imag = qsqrt(tmp, q, R)
-		vres.setCom(c)
-		vres.vType = V_COM
 	case V_COM:
-		vres.setCom(cSqrt(v1.vCom(), q, R))
+		*vres = complexValue(cSqrt(v1.vCom(), epsilon, rnd))
 	default:
 		*vres = errorValue(E_SQRT_1)
-		return
-	}
-	c = vres.vCom()
-	if cisreal(c) {
-		vres.setNum(c.real)
-		vres.vType = V_NUM
 	}
 }
 
-// rootvalue: Take the Nth root of an arbitrary value within the specified error.
-// Result is placed in the indicated location.
-//
-// given:
-//
-//	v1              value to take root of
-//	v2              value specifying root to take
-//	v3              value specifying error
-//	vres            result
+// rootvalue stores the v2-th root of v1 in vres, within the error v3.
 func rootvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var ctmp Complex
-	var c *Complex
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
-		vres.vType = v1.vType
+		*vres = Value{vType: v1.vType}
 		return
 	}
-	if v2.vType != V_NUM {
-		*vres = errorValue(E_ROOT_2)
-		return
-	}
-	q2 := v2.vNum()
-	if qisneg(q2) || qiszero(q2) || qisfrac(q2) {
+	if v2.vType != V_NUM || !qispos(v2.vNum()) || qisfrac(v2.vNum()) {
 		*vres = errorValue(E_ROOT_2)
 		return
 	}
@@ -1276,22 +808,18 @@ func rootvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		*vres = errorValue(E_ROOT_3)
 		return
 	}
-	q3 := v3.vNum()
+	n, epsilon := v2.vNum(), v3.vNum()
+	var c *Complex
 	switch v1.vType {
 	case V_NUM:
-		if !qisneg(v1.vNum()) {
-			vres.setNum(qroot(v1.vNum(), q2, q3))
-			if vres.vNum() == nil {
-				*vres = errorValue(E_ROOT_4)
-			}
-			vres.vType = V_NUM
+		if q := v1.vNum(); qisneg(q) {
+			c = cRoot(&Complex{q, qzero}, n, epsilon)
+		} else if q = qroot(q, n, epsilon); q != nil {
+			*vres = numValue(q)
 			return
 		}
-		ctmp.real = v1.vNum()
-		ctmp.imag = qzero
-		c = cRoot(&ctmp, q2, q3)
 	case V_COM:
-		c = cRoot(v1.vCom(), q2, q3)
+		c = cRoot(v1.vCom(), n, epsilon)
 	case V_OBJ:
 		*vres = objcall(OBJ_ROOT, v1, v2, v3)
 		return
@@ -1303,352 +831,209 @@ func rootvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		*vres = errorValue(E_ROOT_4)
 		return
 	}
-	vres.setCom(c)
-	vres.vType = V_COM
-	if cisreal(c) {
-		vres.setNum(c.real)
-		vres.vType = V_NUM
-	}
+	*vres = complexValue(c)
 }
 
-// absvalue: Take the absolute value of an arbitrary value within the specified error.
-// Result is placed in the indicated location.
+// absvalue stores the absolute value of v1 in vres, within the error v2.
 func absvalue(v1 *Value, v2 *Value, vres *Value) {
-	var q *Number
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		*vres = objcall(OBJ_ABS, v1, v2, NULL_VALUE)
 		return
 	}
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType <= 0 {
-		vres.vType = v1.vType
-		return
-	}
 	switch v1.vType {
 	case V_NUM:
-		if qisneg(v1.vNum()) {
-			q = qneg(v1.vNum())
-		} else {
-			q = v1.vNum()
-		}
+		*vres = numValue(qqabs(v1.vNum()))
 	case V_COM:
 		if v2.vType != V_NUM || qiszero(v2.vNum()) {
 			*vres = errorValue(E_ABS_2)
 			return
 		}
-		q = qhypot(v1.vCom().real, v1.vCom().imag, v2.vNum())
+		*vres = numValue(qhypot(v1.vCom().real, v1.vCom().imag, v2.vNum()))
 	default:
-		*vres = errorValue(E_ABS_1)
-		return
+		*vres = errorOf(v1, E_ABS_1)
 	}
-	vres.setNum(q)
-	vres.vType = V_NUM
 }
 
-// normvalue: Calculate the norm of an arbitrary value.
-// Result is placed in the indicated location.
-// The norm is the square of the absolute value.
+// normvalue stores the norm of vp in vres, the square of its absolute value.
 func normvalue(vp *Value, vres *Value) {
-	var q1 *Number
-	var q2 *Number
-	vres.vType = vp.vType
-	vres.vSubtype = V_NOSUBTYPE
-	if vp.vType <= 0 {
-		vres.vType = vp.vType
-		return
-	}
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qsquare(vp.vNum()))
-		return
+		*vres = numValue(qsquare(vp.vNum()))
 	case V_COM:
-		q1 = qsquare(vp.vCom().real)
-		q2 = qsquare(vp.vCom().imag)
-		vres.setNum(qqadd(q1, q2))
-		vres.vType = V_NUM
-		return
+		*vres = numValue(qqadd(qsquare(vp.vCom().real), qsquare(vp.vCom().imag)))
 	case V_OBJ:
 		*vres = objcall(OBJ_NORM, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		*vres = errorValue(E_NORM)
-		return
+		*vres = errorOf(vp, E_NORM)
 	}
 }
 
-// shiftvalue: Shift a value left or right by the specified number of bits.
-// Negative shift value means shift the direction opposite the selected dir.
-// Right shifts are defined to lose bits off the low end of the number.
-// Result is placed in the indicated location.
-//
-// given:
-//
-//	v1              value to shift
-//	v2              shift amount
-//	rightshift      true if shift right instead of left
-//	vres            result
+// shiftvalue stores v1 shifted by v2 bits in vres, to the right if rightshift
+// is set.  A negative v2 shifts in the opposite direction.  Right shifts lose
+// bits off the low end of the number.
 func shiftvalue(v1 *Value, v2 *Value, rightshift bool, vres *Value) {
-	var c *Complex
-	var ch uint32
-	var tmp Value
-	n := 0
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
-		vres.vType = v1.vType
+		*vres = Value{vType: v1.vType}
 		return
 	}
 	if v2.vType != V_NUM || qisfrac(v2.vNum()) {
 		*vres = errorValue(E_SHIFT_2)
 		return
 	}
-	if v1.vType != V_OBJ {
-		if zge31b(v2.vNum().num) {
-			*vres = errorValue(E_SHIFT_2)
-			return
+	if v1.vType == V_OBJ {
+		if rightshift {
+			tmp := numValue(qneg(v2.vNum()))
+			v2 = &tmp
 		}
-		n = qtoi(v2.vNum())
+		*vres = objcall(OBJ_SHIFT, v1, v2, NULL_VALUE)
+		return
 	}
+	if zge31b(v2.vNum().num) {
+		*vres = errorValue(E_SHIFT_2)
+		return
+	}
+	n := qtoi(v2.vNum())
 	if rightshift {
 		n = -n
 	}
-	vres.vType = v1.vType
 	switch v1.vType {
 	case V_NUM:
 		if qisfrac(v1.vNum()) {
 			*vres = errorValue(E_SHIFT_1)
 			return
 		}
-		vres.setNum(qshift(v1.vNum(), n))
-		return
+		*vres = numValue(qshift(v1.vNum(), n))
 	case V_COM:
-		if qisfrac(v1.vCom().real) || qisfrac(v1.vCom().imag) {
+		if !cisint(v1.vCom()) {
 			*vres = errorValue(E_SHIFT_1)
 			return
 		}
-		c = cShift(v1.vCom(), n)
-		if !cisreal(c) {
-			vres.setCom(c)
-			return
-		}
-		vres.setNum(c.real)
-		vres.vType = V_NUM
-		return
+		*vres = complexValue(cShift(v1.vCom(), n))
 	case V_MAT:
-		vres.setMat(matshift(v1.vMat(), n))
-		return
+		*vres = matValue(matshift(v1.vMat(), n))
 	case V_STR:
-		vres.setStr(stringshift(v1.vStr(), n))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_STRSHIFT)
-		}
-		return
+		*vres = strOrError(stringshift(v1.vStr(), n), E_STRSHIFT)
 	case V_OCTET:
-		vres.vType = V_STR
-		if n >= 8 || n <= -8 {
-			ch = 0
-		} else if n >= 0 {
-			ch = uint32(v1.vOctet().get()) << n
+		if c := v1.vOctet().get(); n >= 0 {
+			*vres = octetValue(c << n)
 		} else {
-			ch = uint32(v1.vOctet().get()) >> -n
+			*vres = octetValue(c >> -n)
 		}
-		vres.setStr(charstring(int(ch)))
-		return
-	case V_OBJ:
-		if !rightshift {
-			*vres = objcall(OBJ_SHIFT, v1, v2, NULL_VALUE)
-			return
-		}
-		tmp.setNum(qneg(v2.vNum()))
-		tmp.vType = V_NUM
-		*vres = objcall(OBJ_SHIFT, v1, &tmp, NULL_VALUE)
-		return
 	default:
 		*vres = errorValue(E_SHIFT_1)
-		return
 	}
 }
 
-// scalevalue: Scale a value by a power of two.
-// Result is placed in the indicated location.
+// scalevalue stores v1 scaled by the power v2 of two in vres.
 func scalevalue(v1 *Value, v2 *Value, vres *Value) {
-	n := 0
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
-		vres.vType = v1.vType
+		*vres = Value{vType: v1.vType}
 		return
 	}
 	if v2.vType != V_NUM || qisfrac(v2.vNum()) {
 		*vres = errorValue(E_SCALE_2)
 		return
 	}
-	if v1.vType != V_OBJ {
-		if zge31b(v2.vNum().num) {
-			*vres = errorValue(E_SCALE_2)
-			return
-		}
-		n = qtoi(v2.vNum())
-	}
-	vres.vType = v1.vType
-	switch v1.vType {
-	case V_NUM:
-		vres.setNum(qscale(v1.vNum(), n))
-		return
-	case V_COM:
-		vres.setCom(cScale(v1.vCom(), n))
-		return
-	case V_MAT:
-		vres.setMat(matscale(v1.vMat(), n))
-		return
-	case V_OBJ:
+	if v1.vType == V_OBJ {
 		*vres = objcall(OBJ_SCALE, v1, v2, NULL_VALUE)
 		return
+	}
+	if zge31b(v2.vNum().num) {
+		*vres = errorValue(E_SCALE_2)
+		return
+	}
+	n := qtoi(v2.vNum())
+	switch v1.vType {
+	case V_NUM:
+		*vres = numValue(qscale(v1.vNum(), n))
+	case V_COM:
+		*vres = comValue(cScale(v1.vCom(), n))
+	case V_MAT:
+		*vres = matValue(matscale(v1.vMat(), n))
 	default:
 		*vres = errorValue(E_SCALE_1)
-		return
 	}
 }
 
-// powvalue: Raise a value to an power.
-// Result is placed in the indicated location.
+// powvalue stores v1 ^ v2 in vres, using the configured epsilon if v2 is not
+// an integer.
 func powvalue(v1 *Value, v2 *Value, vres *Value) {
-	var c *Complex
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		*vres = objcall(OBJ_POW, v1, v2, NULL_VALUE)
 		return
 	}
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 && v1.vType != -E_DIVBYZERO {
+		*vres = Value{vType: v1.vType}
 		return
 	}
-	if v2.vType <= 0 {
-		vres.vType = v2.vType
-		return
-	}
-	realV2 := v2.vNum()
+	var power *Number // the exponent if it is real
 	switch v2.vType {
 	case V_NUM:
-		if v1.vType == -E_DIVBYZERO {
-			if qisneg(realV2) {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-			} else {
-				vres.vType = -E_DIVBYZERO
-			}
-			break
-		}
-		switch v1.vType {
-		case V_NUM:
-			if qiszero(v1.vNum()) {
-				if qisneg(realV2) {
-					*vres = errorValue(E_DIVBYZERO)
-					break
-				}
-				vres.vType = V_NUM
-				if qiszero(v2.vNum()) {
-					vres.setNum(qone)
-				} else {
-					vres.setNum(qzero)
-				}
-			} else if qisint(realV2) {
-				vres.setNum(qpowi(v1.vNum(), realV2))
-			} else {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-				powervalue(v1, v2, nil, vres)
-			}
-		case V_COM:
-			if qisint(realV2) {
-				vres.setCom(cPowi(v1.vCom(), realV2))
-			} else {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-				powervalue(v1, v2, nil, vres)
-			}
-			if vres.vType == V_COM {
-				c = vres.vCom()
-				if !cisreal(c) {
-					break
-				}
-				vres.setNum(c.real)
-				vres.vType = V_NUM
-			}
-		case V_MAT:
-			vres.setMat(matpowi(v1.vMat(), realV2))
-		default:
-			*vres = errorValue(E_POWI_1)
-		}
+		power = v2.vNum()
 	case V_COM:
-		if v1.vType == -E_DIVBYZERO {
-			if cisreal(v2.vCom()) && qisneg(realV2) {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-			} else {
-				vres.vType = -E_DIVBYZERO
-			}
-			break
-		}
-		switch v1.vType {
-		case V_NUM:
-			if qiszero(v1.vNum()) {
-				if cisreal(v2.vCom()) && qisneg(realV2) {
-					*vres = errorValue(E_DIVBYZERO)
-					break
-				}
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-			}
-			if cisreal(v2.vCom()) && qisint(realV2) {
-				vres.setNum(qpowi(v1.vNum(), realV2))
-			} else {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-				powervalue(v1, v2, nil, vres)
-			}
-			if vres.vType == V_COM {
-				c = vres.vCom()
-				if !cisreal(c) {
-					break
-				}
-				vres.setNum(c.real)
-				vres.vType = V_NUM
-			}
-		case V_COM:
-			if cisreal(v2.vCom()) && qisint(realV2) {
-				vres.setCom(cPowi(v1.vCom(), realV2))
-			} else {
-				vres.vType = V_NUM
-				vres.setNum(qzero)
-				powervalue(v1, v2, nil, vres)
-			}
-			if vres.vType == V_COM {
-				c = vres.vCom()
-				if !cisreal(c) {
-					break
-				}
-				vres.setNum(c.real)
-				vres.vType = V_NUM
-			}
-		default:
-			*vres = errorValue(E_POWI_1)
+		if cisreal(v2.vCom()) {
+			power = v2.vCom().real
 		}
 	default:
-		*vres = errorValue(E_POWI_2)
+		*vres = errorOf(v2, E_POWI_2)
+		return
 	}
-	return
+	negative := power != nil && qisneg(power)
+	switch v1.vType {
+	case -E_DIVBYZERO:
+		if negative {
+			*vres = numValue(qzero)
+		} else {
+			*vres = Value{vType: -E_DIVBYZERO}
+		}
+		return
+	case V_NUM:
+		if qiszero(v1.vNum()) {
+			switch {
+			case negative:
+				*vres = errorValue(E_DIVBYZERO)
+				return
+			case v2.vType == V_NUM:
+				*vres = boolValue(qiszero(power))
+				return
+			}
+		}
+		if power != nil && qisint(power) {
+			*vres = numValue(qpowi(v1.vNum(), power))
+			return
+		}
+	case V_COM:
+		if power != nil && qisint(power) {
+			*vres = complexValue(cPowi(v1.vCom(), power))
+			return
+		}
+	case V_MAT:
+		if v2.vType == V_NUM {
+			*vres = matValue(matpowi(v1.vMat(), power))
+			return
+		}
+		*vres = errorValue(E_POWI_1)
+		return
+	default:
+		*vres = errorValue(E_POWI_1)
+		return
+	}
+	powervalue(v1, v2, nil, vres)
 }
 
-// powervalue: Raise one value to another value's power, within the specified error.
-// Result is placed in the indicated location.  If v3 is NULL, the
-// value conf->epsilon is used.
+// tocomplex returns a number as a complex one.
+func tocomplex(vp *Value) *Complex {
+	if vp.vType == V_NUM {
+		return &Complex{vp.vNum(), qzero}
+	}
+	return vp.vCom()
+}
+
+// powervalue stores v1 to the power v2 in vres, within the error v3, or the
+// configured epsilon if v3 is nil.
 func powervalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var epsilon *Number
-	var ctmp1 Complex
-	var ctmp2 Complex
-	var c *Complex = nil
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
-		vres.vType = v1.vType
+		*vres = Value{vType: v1.vType}
 		return
 	}
 	if v1.vType != V_NUM && v1.vType != V_COM {
@@ -1659,10 +1044,9 @@ func powervalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		*vres = errorValue(E_POWER_2)
 		return
 	}
-	if v3 == nil {
-		epsilon = conf.epsilon
-	} else {
-		if v3.vType != V_NUM || qiszero(v3.vNum()) {
+	epsilon := conf.epsilon
+	if v3 != nil {
+		if v3.vType != V_NUM {
 			*vres = errorValue(E_POWER_3)
 			return
 		}
@@ -1672,68 +1056,32 @@ func powervalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
 		*vres = errorValue(E_POWER_3)
 		return
 	}
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
-	case TWOVAL(V_NUM, V_NUM):
-		if qisneg(v1.vNum()) {
-			ctmp1.real = v1.vNum()
-			ctmp1.imag = qzero
-			ctmp2.real = v2.vNum()
-			ctmp2.imag = qzero
-			c = cPower(&ctmp1, &ctmp2, epsilon)
-			break
-		}
-		vres.setNum(qpower(v1.vNum(), v2.vNum(), epsilon))
-		vres.vType = V_NUM
-		if vres.vNum() == nil {
+	if v1.vType == V_NUM && v2.vType == V_NUM && !qisneg(v1.vNum()) {
+		if q := qpower(v1.vNum(), v2.vNum(), epsilon); q != nil {
+			*vres = numValue(q)
+		} else {
 			*vres = errorValue(E_POWER_4)
 		}
 		return
-	case TWOVAL(V_NUM, V_COM):
-		ctmp1.real = v1.vNum()
-		ctmp1.imag = qzero
-		c = cPower(&ctmp1, v2.vCom(), epsilon)
-	case TWOVAL(V_COM, V_NUM):
-		ctmp2.real = v2.vNum()
-		ctmp2.imag = qzero
-		c = cPower(v1.vCom(), &ctmp2, epsilon)
-	case TWOVAL(V_COM, V_COM):
-		c = cPower(v1.vCom(), v2.vCom(), epsilon)
-	default:
-		*vres = errorValue(E_POWER_1)
-		return
 	}
-	if c == nil {
+	if c := cPower(tocomplex(v1), tocomplex(v2), epsilon); c != nil {
+		*vres = complexValue(c)
+	} else {
 		*vres = errorValue(E_POWER_4)
-		return
-	}
-	vres.vType = V_COM
-	vres.setCom(c)
-	if cisreal(c) {
-		vres.setNum(c.real)
-		vres.vType = V_NUM
 	}
 }
 
-// divvalue: Divide one arbitrary value by another one.
-// Result is placed in the indicated location.
+// divvalue stores v1 / v2 in vres.
 func divvalue(v1 *Value, v2 *Value, vres *Value) {
-	var c *Complex
-	var ctmp Complex
-	var q *Number
-	var tmpval Value
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
 	if v1.vType <= 0 {
+		*vres = Value{vType: v1.vType}
 		return
 	}
 	if v2.vType <= 0 {
 		if testvalue(v1) && v2.vType == -E_DIVBYZERO {
-			vres.vType = V_NUM
-			vres.setNum(qzero)
+			*vres = numValue(qzero)
 		} else {
-			vres.vType = v2.vType
+			*vres = Value{vType: v2.vType}
 		}
 		return
 	}
@@ -1745,201 +1093,112 @@ func divvalue(v1 *Value, v2 *Value, vres *Value) {
 		}
 		return
 	}
-	vres.vType = v1.vType
-	var twovalAsUint uint32
-	twovalAsUint = TWOVAL_AS_UINT(v1.vType, v2.vType)
-	switch twovalAsUint {
+	switch TWOVAL_AS_UINT(v1.vType, v2.vType) {
 	case TWOVAL(V_NUM, V_NUM):
-		vres.setNum(qqdiv(v1.vNum(), v2.vNum()))
-		return
+		*vres = numValue(qqdiv(v1.vNum(), v2.vNum()))
 	case TWOVAL(V_COM, V_NUM):
-		vres.setCom(cDivq(v1.vCom(), v2.vNum()))
-		return
+		*vres = comValue(cDivq(v1.vCom(), v2.vNum()))
 	case TWOVAL(V_NUM, V_COM):
 		if qiszero(v1.vNum()) {
-			vres.setNum(qzero)
+			*vres = numValue(qzero)
 			return
 		}
-		ctmp.real = v1.vNum()
-		ctmp.imag = qzero
-		vres.setCom(cDiv(&ctmp, v2.vCom()))
-		vres.vType = V_COM
-		return
+		*vres = comValue(cDiv(tocomplex(v1), v2.vCom()))
 	case TWOVAL(V_COM, V_COM):
-		vres.setCom(cDiv(v1.vCom(), v2.vCom()))
-		c = vres.vCom()
-		if cisreal(c) {
-			vres.setNum(c.real)
-			vres.vType = V_NUM
-		}
-		return
+		*vres = complexValue(cDiv(v1.vCom(), v2.vCom()))
 	case TWOVAL(V_MAT, V_NUM), TWOVAL(V_MAT, V_COM):
-		invertvalue(v2, &tmpval)
-		vres.setMat(matmulval(v1.vMat(), &tmpval))
-		freevalue(&tmpval)
-		return
+		var tmp Value
+		invertvalue(v2, &tmp)
+		*vres = matValue(matmulval(v1.vMat(), &tmp))
 	case TWOVAL(V_STR, V_NUM):
-		q = qinv(v2.vNum())
-		vres.setStr(stringmul(q, v1.vStr()))
-		if vres.vStr() == nil {
-			*vres = errorValue(E_DIV)
-		}
-		return
+		*vres = strOrError(stringmul(qinv(v2.vNum()), v1.vStr()), E_DIV)
 	default:
-		if v1.vType != V_OBJ && v2.vType != V_OBJ {
+		if v1.vType == V_OBJ || v2.vType == V_OBJ {
+			*vres = objcall(OBJ_DIV, v1, v2, NULL_VALUE)
+		} else {
 			*vres = errorValue(E_DIV)
-			return
 		}
-		*vres = objcall(OBJ_DIV, v1, v2, NULL_VALUE)
-		return
 	}
 }
 
-// quovalue: Divide one arbitrary value by another one keeping only the integer part.
-// Result is placed in the indicated location.
+// quovalue stores the integer quotient of v1 and v2 in vres, rounded as v3
+// specifies.
 func quovalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var c *Complex
-	var q1 *Number
-	var q2 *Number
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType <= 0 {
+	switch {
+	case v1.vType <= 0:
+		*vres = Value{vType: v1.vType}
 		return
-	}
-	if v1.vType == V_MAT {
-		vres.setMat(matquoval(v1.vMat(), v2, v3))
+	case v1.vType == V_MAT:
+		*vres = matValue(matquoval(v1.vMat(), v2, v3))
 		return
-	}
-	if v1.vType == V_LIST {
-		vres.setList(listquo(v1.vList(), v2, v3))
+	case v1.vType == V_LIST:
+		*vres = listValue(listquo(v1.vList(), v2, v3))
 		return
-	}
-	if v1.vType == V_OBJ || v2.vType == V_OBJ {
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_QUO, v1, v2, v3)
 		return
-	}
-	if v2.vType <= 0 {
-		vres.vType = v2.vType
+	case v2.vType != V_NUM:
+		*vres = errorOf(v2, E_QUO_2)
 		return
 	}
-	if v2.vType != V_NUM {
-		*vres = errorValue(E_QUO_2)
-		return
-	}
-	rnd := 0
-	switch v3.vType {
-	case V_NUM:
-		if qisfrac(v3.vNum()) {
-			*vres = errorValue(E_QUO_3)
-			return
-		}
-		rnd = qtoi(v3.vNum())
-	case V_NULL:
-		rnd = conf.quo
-	default:
+	rnd, ok := intarg(v3, conf.quo)
+	if !ok {
 		*vres = errorValue(E_QUO_3)
 		return
 	}
 	switch v1.vType {
 	case V_NUM:
-		vres.setNum(qquo(v1.vNum(), v2.vNum(), rnd))
-		return
+		*vres = numValue(qquo(v1.vNum(), v2.vNum(), rnd))
 	case V_COM:
-		q1 = qquo(v1.vCom().real, v2.vNum(), rnd)
-		q2 = qquo(v1.vCom().imag, v2.vNum(), rnd)
-		if qiszero(q2) {
-			vres.vType = V_NUM
-			vres.setNum(q1)
-			return
-		}
-		c = comalloc()
-		c.real = q1
-		c.imag = q2
-		vres.setCom(c)
-		return
+		c := v1.vCom()
+		*vres = complexValue(&Complex{qquo(c.real, v2.vNum(), rnd), qquo(c.imag, v2.vNum(), rnd)})
 	default:
 		*vres = errorValue(E_QUO_1)
-		return
 	}
 }
 
-// modvalue: Divide one arbitrary value by another one keeping only the remainder.
-// Result is placed in the indicated location.
+// modvalue stores the remainder of v1 divided by v2 in vres, rounded as v3
+// specifies.
 func modvalue(v1 *Value, v2 *Value, v3 *Value, vres *Value) {
-	var c *Complex
-	var q1 *Number
-	var q2 *Number
-	vres.vType = v1.vType
-	vres.vSubtype = V_NOSUBTYPE
-	if v1.vType <= 0 {
+	switch {
+	case v1.vType <= 0:
+		*vres = Value{vType: v1.vType}
 		return
-	}
-	if v1.vType == V_MAT {
-		vres.setMat(matmodval(v1.vMat(), v2, v3))
+	case v1.vType == V_MAT:
+		*vres = matValue(matmodval(v1.vMat(), v2, v3))
 		return
-	}
-	if v1.vType == V_LIST {
-		vres.setList(listmod(v1.vList(), v2, v3))
+	case v1.vType == V_LIST:
+		*vres = listValue(listmod(v1.vList(), v2, v3))
 		return
-	}
-	if v1.vType == V_OBJ || v2.vType == V_OBJ {
+	case v1.vType == V_OBJ || v2.vType == V_OBJ:
 		*vres = objcall(OBJ_MOD, v1, v2, v3)
 		return
-	}
-	if v2.vType <= 0 {
-		vres.vType = v2.vType
+	case v2.vType != V_NUM:
+		*vres = errorOf(v2, E_MOD_2)
 		return
 	}
-	if v2.vType != V_NUM {
-		*vres = errorValue(E_MOD_2)
-		return
-	}
-	rnd := 0
-	switch v3.vType {
-	case V_NUM:
-		if qisfrac(v3.vNum()) {
-			*vres = errorValue(E_MOD_3)
-			return
-		}
-		rnd = qtoi(v3.vNum())
-	case V_NULL:
-		rnd = conf.mod
-	default:
+	rnd, ok := intarg(v3, conf.mod)
+	if !ok {
 		*vres = errorValue(E_MOD_3)
 		return
 	}
 	switch v1.vType {
 	case V_NUM:
-		vres.setNum(qmod(v1.vNum(), v2.vNum(), rnd))
-		return
+		*vres = numValue(qmod(v1.vNum(), v2.vNum(), rnd))
 	case V_COM:
-		q1 = qmod(v1.vCom().real, v2.vNum(), rnd)
-		q2 = qmod(v1.vCom().imag, v2.vNum(), rnd)
-		if qiszero(q2) {
-			vres.vType = V_NUM
-			vres.setNum(q1)
-			return
-		}
-		c = comalloc()
-		c.real = q1
-		c.imag = q2
-		vres.setCom(c)
-		return
+		c := v1.vCom()
+		*vres = complexValue(&Complex{qmod(c.real, v2.vNum(), rnd), qmod(c.imag, v2.vNum(), rnd)})
 	default:
 		*vres = errorValue(E_MOD_1)
-		return
 	}
 }
 
-// testvalue: Test an arbitrary value to see if it is equal to "zero".
-// The definition of zero varies depending on the value type.  For example,
-// the null string is "zero", and a matrix with zero values is "zero".
-// Returns true if value is not equal to zero.
+// testvalue reports whether a value is not "zero".  What zero is depends on
+// the type: for example the null string, or a matrix with zero values.
 func testvalue(vp *Value) bool {
-	var val Value
-	var ep *ListElem
-	var i int
 	switch vp.vType {
+	case V_NULL:
+		return false
 	case V_NUM:
 		return !qiszero(vp.vNum())
 	case V_COM:
@@ -1949,7 +1208,7 @@ func testvalue(vp *Value) bool {
 	case V_MAT:
 		return mattest(vp.vMat())
 	case V_LIST:
-		for ep = vp.vList().lFirst; ep != nil; ep = ep.eNext {
+		for ep := vp.vList().lFirst; ep != nil; ep = ep.eNext {
 			if testvalue(&ep.eValue) {
 				return true
 			}
@@ -1959,39 +1218,43 @@ func testvalue(vp *Value) bool {
 		return vp.vAssoc().aCount != 0
 	case V_FILE:
 		return validid(vp.vFile())
-	case V_NULL:
 	case V_OBJ:
-		val = objcall(OBJ_TEST, vp, NULL_VALUE, NULL_VALUE)
+		val := objcall(OBJ_TEST, vp, NULL_VALUE, NULL_VALUE)
 		return val.vInt() != 0
-	case V_BLOCK:
-		for i = 0; i < vp.vBlock().datalen; i++ {
-			if vp.vBlock().data[i] != 0 {
-				return true
-			}
-		}
-		return false
 	case V_OCTET:
 		return vp.vOctet().get() != 0
-	case V_NBLOCK:
-		if vp.vNblock().blk.data == nil {
+	case V_BLOCK, V_NBLOCK:
+		blk := blockOf(vp)
+		if blk.data == nil {
 			return false
 		}
-		for i = 0; i < vp.vNblock().blk.datalen; i++ {
-			if vp.vNblock().blk.data[i] != 0 {
+		for _, c := range blk.data[:blk.datalen] {
+			if c != 0 {
 				return true
 			}
 		}
 		return false
-	default:
-		return true
 	}
-	return false
+	return true
 }
 
-// comparevalue: Compare two values for equality.
-// Returns true if the two values differ.
+// compareoctet reports whether an octet differs from a value: another octet,
+// a string of one character, or a number.
+func compareoctet(c uint8, vp *Value) bool {
+	switch vp.vType {
+	case V_OCTET:
+		return c != vp.vOctet().get()
+	case V_STR:
+		s := vp.vStr().sStr
+		return len(s) != 1 || s[0] != c
+	case V_NUM:
+		return qcmpi(vp.vNum(), int(c))
+	}
+	return true
+}
+
+// comparevalue reports whether two values differ.
 func comparevalue(v1 *Value, v2 *Value) bool {
-	var r int
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		val := objcall(OBJ_CMP, v1, v2, NULL_VALUE)
 		return val.vInt() != 0
@@ -2000,19 +1263,10 @@ func comparevalue(v1 *Value, v2 *Value) bool {
 		return false
 	}
 	if v1.vType == V_OCTET {
-		if v2.vType == V_OCTET {
-			return v1.vOctet().get() != v2.vOctet().get()
-		}
-		if v2.vType == V_STR {
-			return v1.vOctet().get() != v2.vStr().at(0) || uint64(len(v2.vStr().sStr)) != 1
-		}
-		if v2.vType != V_NUM || qisfrac(v2.vNum()) || qisneg(v2.vNum()) || zhalves(v2.vNum().num) > 1 {
-			return true
-		}
-		return zword(v2.vNum().num, 0) != uint32(v1.vOctet().get())
+		return compareoctet(v1.vOctet().get(), v2)
 	}
 	if v2.vType == V_OCTET {
-		return comparevalue(v2, v1)
+		return compareoctet(v2.vOctet().get(), v1)
 	}
 	if v1.vType != v2.vType {
 		return true
@@ -2022,31 +1276,29 @@ func comparevalue(v1 *Value, v2 *Value) bool {
 	}
 	switch v1.vType {
 	case V_NUM:
-		r = b2i(qcmp(v1.vNum(), v2.vNum()))
+		return qcmp(v1.vNum(), v2.vNum())
 	case V_COM:
-		r = b2i(cCmp(v1.vCom(), v2.vCom()))
+		return cCmp(v1.vCom(), v2.vCom())
 	case V_STR:
-		r = b2i(stringcmp(v1.vStr(), v2.vStr()))
+		return stringcmp(v1.vStr(), v2.vStr())
 	case V_MAT:
-		r = b2i(matcmp(v1.vMat(), v2.vMat()))
+		return matcmp(v1.vMat(), v2.vMat())
 	case V_LIST:
-		r = b2i(listcmp(v1.vList(), v2.vList()))
+		return listcmp(v1.vList(), v2.vList())
 	case V_ASSOC:
-		r = b2i(assoccmp(v1.vAssoc(), v2.vAssoc()))
+		return assoccmp(v1.vAssoc(), v2.vAssoc())
 	case V_FILE:
-		r = b2i(v1.vFile() != v2.vFile())
+		return v1.vFile() != v2.vFile()
 	case V_RAND:
-		r = b2i(randcmp(v1.vRand(), v2.vRand()))
+		return randcmp(v1.vRand(), v2.vRand())
 	case V_RANDOM:
-		r = b2i(randomcmp(v1.vRandom(), v2.vRandom()))
+		return randomcmp(v1.vRandom(), v2.vRandom())
 	case V_CONFIG:
-		r = b2i(configCmp(v1.vConfig(), v2.vConfig()))
+		return configCmp(v1.vConfig(), v2.vConfig())
 	case V_HASH:
-		r = hashCmp(v1.vHash(), v2.vHash())
+		return hashCmp(v1.vHash(), v2.vHash()) != 0
 	case V_BLOCK:
-		r = blkCmp(v1.vBlock(), v2.vBlock())
-	case V_OCTET:
-		r = b2i(v1.vOctet() != v2.vOctet())
+		return blkCmp(v1.vBlock(), v2.vBlock()) != 0
 	case V_NBLOCK:
 		return v1.vNblock() != v2.vNblock()
 	case V_VPTR:
@@ -2057,96 +1309,76 @@ func comparevalue(v1 *Value, v2 *Value) bool {
 		return v1.vStr() != v2.vStr()
 	case V_NPTR:
 		return v1.vNum() != v2.vNum()
-	default:
-		mathError("Illegal values for comparevalue")
 	}
-	return r != 0
+	mathError("Illegal values for comparevalue")
+	return true
 }
 
+// pushaddr pushes the address of a value.
+func pushaddr(vp *Value) { push(Value{vType: V_ADDR, p: vp}) }
+
+// testfunc calls a user function with the addresses of two values and tests
+// its result.
+func testfunc(fp *Func, v1, v2 *Value) bool {
+	pushaddr(v1)
+	pushaddr(v2)
+	calculate(fp, 2)
+	ok := testvalue(stk(0))
+	sp--
+	return ok
+}
+
+// acceptvalue reports whether v1 is accepted as equal to v2, by the user
+// function "accept" if it is defined.
 func acceptvalue(v1 *Value, v2 *Value) bool {
-	index := adduserfunc("accept")
-	fp := findfunc(index)
-	if fp != nil {
-		sp++
-		stk(0).vType = V_ADDR
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setAddr(v1)
-		sp++
-		stk(0).vType = V_ADDR
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setAddr(v2)
-		calculate(fp, 2)
-		ret := testvalue(stk(0))
-		sp--
-		return ret
+	if fp := findfunc(adduserfunc("accept")); fp != nil {
+		return testfunc(fp, v1, v2)
 	}
 	return !comparevalue(v1, v2)
 }
 
+// precvalue reports whether v1 precedes v2 when sorting, by the user function
+// "precedes" if it is defined.
 func precvalue(v1 *Value, v2 *Value) bool {
-	var val Value
-	r := 0
-	index := adduserfunc("precedes")
-	fp := findfunc(index)
-	if fp != nil {
-		sp++
-		stk(0).vType = V_ADDR
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setAddr(v1)
-		sp++
-		stk(0).vType = V_ADDR
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setAddr(v2)
-		calculate(fp, 2)
-		ret := testvalue(stk(0))
-		sp--
-		return ret
+	if fp := findfunc(adduserfunc("precedes")); fp != nil {
+		return testfunc(fp, v1, v2)
 	}
+	var val Value
 	relvalue(v1, v2, &val)
-	if (val.vType == V_NUM && qisneg(val.vNum())) || (val.vType == V_COM && qisneg(val.vCom().imag)) {
-		r = 1
+	switch val.vType {
+	case V_NUM:
+		return qisneg(val.vNum())
+	case V_COM:
+		return qisneg(val.vCom().imag)
+	case V_NULL:
+		return v1.vType < v2.vType
 	}
-	if val.vType == V_NULL {
-		r = b2i(v1.vType < v2.vType)
-	}
-	freevalue(&val)
-	return r != 0
+	return false
 }
 
-func signval(r int) Value {
-	var val Value
-	val.vType = V_NUM
-	val.vSubtype = V_NOSUBTYPE
-	if r > 0 {
-		val.setNum(qone)
-	} else if r < 0 {
-		val.setNum(qnegone)
-	} else {
-		val.setNum(qzero)
-	}
-	return val
-}
+// signum returns the sign of r as a number.
+func signum(r int) *Number { return itoq(cmp.Compare(r, 0)) }
 
-// relvalue: Compare two values for their relative values.
-// Result is placed in the indicated location.
+// octetrel compares an octet with a string.
+func octetrel(c uint8, s *String) int { return bytes.Compare([]byte{c}, s.sStr) }
+
+// relvalue stores the order of two values in vres: a number with the sign of
+// v1 - v2, a complex number with the signs of its parts, or null if the values
+// cannot be compared.
 func relvalue(v1 *Value, v2 *Value, vres *Value) {
-	var q *Number
-	r := 0
-	i := 0
-	vres.vSubtype = V_NOSUBTYPE
-	vres.vType = V_NULL
+	*vres = Value{}
 	if v1.vType == V_OBJ || v2.vType == V_OBJ {
 		*vres = objcall(OBJ_REL, v1, v2, NULL_VALUE)
 		return
 	}
+	r, i := 0, 0
 	switch v1.vType {
 	case V_NUM:
 		switch v2.vType {
 		case V_NUM:
 			r = qrel(v1.vNum(), v2.vNum())
 		case V_OCTET:
-			q = itoq(int(v2.vOctet().get()))
-			r = qrel(v1.vNum(), q)
+			r = qreli(v1.vNum(), int(v2.vOctet().get()))
 		case V_COM:
 			r = qrel(v1.vNum(), v2.vCom().real)
 			i = qrel(qzero, v2.vCom().imag)
@@ -2154,17 +1386,17 @@ func relvalue(v1 *Value, v2 *Value, vres *Value) {
 			return
 		}
 	case V_COM:
+		c := v1.vCom()
 		switch v2.vType {
 		case V_NUM:
-			r = qrel(v1.vCom().real, v2.vNum())
-			i = qrel(v1.vCom().imag, qzero)
+			r = qrel(c.real, v2.vNum())
+			i = qrel(c.imag, qzero)
 		case V_COM:
-			r = qrel(v1.vCom().real, v2.vCom().real)
-			i = qrel(v1.vCom().imag, v2.vCom().imag)
+			r = qrel(c.real, v2.vCom().real)
+			i = qrel(c.imag, v2.vCom().imag)
 		case V_OCTET:
-			q = itoq(int(v2.vOctet().get()))
-			r = qrel(v1.vCom().real, q)
-			i = qrel(v1.vCom().imag, qzero)
+			r = qreli(c.real, int(v2.vOctet().get()))
+			i = qrel(c.imag, qzero)
 		default:
 			return
 		}
@@ -2173,37 +1405,22 @@ func relvalue(v1 *Value, v2 *Value, vres *Value) {
 		case V_STR:
 			r = stringrel(v1.vStr(), v2.vStr())
 		case V_OCTET:
-			r = int(v1.vStr().at(0) - v2.vOctet().get())
-			if r == 0 {
-				if uint64(len(v1.vStr().sStr)) == 0 {
-					r = -1
-				} else {
-					r = b2i(uint64(len(v1.vStr().sStr)) > 1)
-				}
-			}
+			r = -octetrel(v2.vOctet().get(), v1.vStr())
 		default:
 			return
 		}
 	case V_OCTET:
+		c := v1.vOctet().get()
 		switch v2.vType {
 		case V_NUM:
-			q = itoq(int(v1.vOctet().get()))
-			r = qrel(q, v2.vNum())
+			r = -qreli(v2.vNum(), int(c))
 		case V_COM:
-			q = itoq(int(v1.vOctet().get()))
-			r = qrel(q, v2.vCom().real)
+			r = -qreli(v2.vCom().real, int(c))
 			i = qrel(qzero, v2.vCom().imag)
 		case V_OCTET:
-			r = int(v1.vOctet().get() - v2.vOctet().get())
+			r = cmp.Compare(c, v2.vOctet().get())
 		case V_STR:
-			r = int(v1.vOctet().get() - v2.vStr().at(0))
-			if r == 0 {
-				if uint64(len(v2.vStr().sStr)) == 0 {
-					r = 1
-				} else {
-					r = -b2i((uint64(len(v2.vStr().sStr)) > 1))
-				}
-			}
+			r = octetrel(c, v2.vStr())
 		default:
 			return
 		}
@@ -2220,132 +1437,111 @@ func relvalue(v1 *Value, v2 *Value, vres *Value) {
 	default:
 		return
 	}
-	vres.vType = V_NUM
-	*vres = signval(r)
-	if i == 0 {
-		return
+	*vres = numValue(signum(r))
+	if i != 0 {
+		*vres = comValue(&Complex{signum(r), signum(i)})
 	}
-	c := comalloc()
-	c.real = vres.vNum()
-	*vres = signval(i)
-	c.imag = vres.vNum()
-	vres.vType = V_COM
-	vres.setCom(c)
-	return
 }
 
-// sgnvalue: Find a value representing sign or signs in a value
-// Result is placed in the indicated location.
+// sgnvalue stores the sign of vp in vres, for a complex number the signs of
+// its parts.
 func sgnvalue(vp *Value, vres *Value) {
-	var c *Complex
-	vres.vType = vp.vType
 	switch vp.vType {
 	case V_NUM:
-		vres.setNum(qsign(vp.vNum()))
+		*vres = numValue(qsign(vp.vNum()))
 		vres.vSubtype = vp.vSubtype
-		return
 	case V_COM:
-		c = comalloc()
-		c.real = qsign(vp.vCom().real)
-		c.imag = qsign(vp.vCom().imag)
-		vres.setCom(c)
-		vres.vType = V_COM
-		vres.vSubtype = V_NOSUBTYPE
-		return
+		*vres = comValue(&Complex{qsign(vp.vCom().real), qsign(vp.vCom().imag)})
 	case V_OCTET:
-		vres.vType = V_NUM
-		vres.vSubtype = V_NOSUBTYPE
-		vres.setNum(itoq(b2i(vp.vOctet().get() != 0)))
-		return
+		*vres = boolValue(vp.vOctet().get() != 0)
 	case V_OBJ:
 		*vres = objcall(OBJ_SGN, vp, NULL_VALUE, NULL_VALUE)
-		return
 	default:
-		if vp.vType > 0 {
-			*vres = errorValue(E_SGN)
-		}
-		return
+		*vres = errorOf(vp, E_SGN)
 	}
 }
 
-func userfunc(fname string, vp *Value) int {
+// userfunc calls a user function with the address of a value.  It reports
+// whether the function is defined.
+func userfunc(fname string, vp *Value) bool {
 	fp := findfunc(adduserfunc(fname))
 	if fp == nil {
-		return 0
+		return false
 	}
-	sp++
-	stk(0).setAddr(vp)
-	stk(0).vType = V_ADDR
-	stk(0).vSubtype = V_NOSUBTYPE
+	pushaddr(vp)
 	calculate(fp, 1)
 	sp--
-	return 1
+	return true
 }
 
-// printvalue: Print the value of a descriptor in one of several formats.
-// If flags contains PRINT_SHORT, then elements of arrays and lists
-// will not be printed.  If flags contains PRINT_UNAMBIG, then quotes
-// are placed around strings and the null value is explicitly printed.
-func printvalue(vp *Value, flags int) {
-	var qtemp *Number
-	typ := vp.vType
-	if typ < 0 {
-		if userfunc("error_print", vp) != 0 {
-			return
-		}
-		errsym := errnum2Errsym(-typ)
-		if errsym == "" {
-			if -typ >= E__BASE {
-				mathFmt("Error %d", -typ)
-			} else {
-				mathFmt("System error %d", -typ)
-			}
-		} else {
-			if -typ >= E__BASE {
-				mathFmt("Error %s", errsym)
-			} else {
-				mathFmt("System error %s", errsym)
-			}
-		}
+// printerror prints an error value.
+func printerror(vp *Value) {
+	if userfunc("error_print", vp) {
 		return
 	}
-	switch typ {
+	e := -vp.vType
+	if e < E__BASE {
+		mathStr("System error ")
+	} else {
+		mathStr("Error ")
+	}
+	if errsym := errnum2Errsym(e); errsym != "" {
+		mathStr(errsym)
+	} else {
+		mathFmt("%d", e)
+	}
+}
+
+// printvalue prints a value.  With PRINT_SHORT in flags the elements of
+// arrays and lists are not printed.  With PRINT_UNAMBIG strings are quoted and
+// the null value is printed explicitly.
+func printvalue(vp *Value, flags int) {
+	if vp.vType < 0 {
+		printerror(vp)
+		return
+	}
+	maxprint := conf.maxprint
+	if flags&PRINT_SHORT != 0 {
+		maxprint = 0
+	}
+	unambig := flags&PRINT_UNAMBIG != 0
+	switch vp.vType {
 	case V_NUM:
 		qprintnum(vp.vNum(), MODE_DEFAULT, conf.outdigits)
 		if conf.traceflags&TRACE_LINKS != 0 {
-			mathFmt("#%d", 1)
+			mathStr("#1")
 		}
 	case V_COM:
 		comprint(vp.vCom())
 		if conf.traceflags&TRACE_LINKS != 0 {
-			mathFmt("##%d", 1)
+			mathStr("##1")
 		}
 	case V_STR:
-		if flags&PRINT_UNAMBIG != 0 {
+		if unambig {
 			mathChr('"')
 		}
 		mathStr(vp.vStr().text())
-		if flags&PRINT_UNAMBIG != 0 {
+		if unambig {
 			mathChr('"')
 		}
 	case V_NULL:
-		if flags&PRINT_UNAMBIG != 0 {
+		if unambig {
 			mathStr("NULL")
 		}
 	case V_OBJ:
 		objcall(OBJ_PRINT, vp, NULL_VALUE, NULL_VALUE)
 	case V_LIST:
-		if userfunc("list_print", vp) == 0 {
-			listprint(vp.vList(), tern(flags&PRINT_SHORT != 0, 0, conf.maxprint))
+		if !userfunc("list_print", vp) {
+			listprint(vp.vList(), maxprint)
 		}
 	case V_ASSOC:
-		assocprint(vp.vAssoc(), tern(flags&PRINT_SHORT != 0, 0, conf.maxprint))
+		assocprint(vp.vAssoc(), maxprint)
 	case V_MAT:
-		if userfunc("mat_print", vp) == 0 {
-			matprint(vp.vMat(), tern(flags&PRINT_SHORT != 0, 0, conf.maxprint))
+		if !userfunc("mat_print", vp) {
+			matprint(vp.vMat(), maxprint)
 		}
 	case V_FILE:
-		if userfunc("file_print", vp) == 0 {
+		if !userfunc("file_print", vp) {
 			printid(vp.vFile(), flags)
 		}
 	case V_RAND:
@@ -2357,15 +1553,13 @@ func printvalue(vp *Value, flags int) {
 	case V_HASH:
 		hashPrint(vp.vHash())
 	case V_BLOCK:
-		if userfunc("blk_print", vp) == 0 {
+		if !userfunc("blk_print", vp) {
 			blkPrint(vp.vBlock())
 		}
 	case V_OCTET:
-		if userfunc("octet_print", vp) != 0 {
-			break
+		if !userfunc("octet_print", vp) {
+			qprintnum(itoq(int(vp.vOctet().get())), MODE_DEFAULT, conf.outdigits)
 		}
-		qtemp = itoq(int(vp.vOctet().get()))
-		qprintnum(qtemp, MODE_DEFAULT, conf.outdigits)
 	case V_OPTR:
 		mathFmt("o-ptr: %p", vp.vOctet().ptr())
 	case V_VPTR:
@@ -2375,7 +1569,7 @@ func printvalue(vp *Value, flags int) {
 	case V_NPTR:
 		mathFmt("n_ptr: %p", vp.vNum())
 	case V_NBLOCK:
-		if userfunc("nblk_print", vp) == 0 {
+		if !userfunc("nblk_print", vp) {
 			nblockPrint(vp.vNblock())
 		}
 	default:
@@ -2383,17 +1577,24 @@ func printvalue(vp *Value, flags int) {
 	}
 }
 
-// printestr: Print an exact text representation of a value
+// printinit prints an initialization with the elements of s, if there are
+// any.
+func printinit[T any](s []T, print func(*T)) {
+	for i := range s {
+		if i == 0 {
+			mathStr("={")
+		} else {
+			mathChr(',')
+		}
+		print(&s[i])
+	}
+	if len(s) > 0 {
+		mathChr('}')
+	}
+}
+
+// printestr prints an exact text representation of a value.
 func printestr(vp *Value) {
-	var ep *ListElem
-	var mp *Matrix
-	var op *Object
-	var bp *Block
-	var mode int
-	var i int
-	var table []Value
-	var minv int
-	var maxv int
 	if vp.vType < 0 {
 		mathFmt("error(%d)", -vp.vType)
 		return
@@ -2401,49 +1602,36 @@ func printestr(vp *Value) {
 	switch vp.vType {
 	case V_NULL:
 		mathStr("\"\"")
-		return
 	case V_STR:
 		mathChr('"')
 		strprint(vp.vStr())
 		mathChr('"')
-		return
 	case V_NUM:
 		qprintnum(vp.vNum(), MODE_FRAC, conf.outdigits)
-		return
 	case V_COM:
-		mode = mathSetmode(MODE_FRAC)
+		mode := mathSetmode(MODE_FRAC)
 		comprint(vp.vCom())
 		mathSetmode(mode)
-		return
 	case V_LIST:
 		mathStr("list(")
-		ep = vp.vList().lFirst
-		if ep != nil {
+		for ep := vp.vList().lFirst; ep != nil; ep = ep.eNext {
 			printestr(&ep.eValue)
-			for {
-				ep = ep.eNext
-				if !(ep != nil) {
-					break
-				}
+			if ep.eNext != nil {
 				mathChr(',')
-				printestr(&ep.eValue)
 			}
 		}
 		mathChr(')')
-		return
 	case V_MAT:
-		mp = vp.vMat()
+		mp := vp.vMat()
 		if mp.mDim == 0 {
 			mathStr("(mat[])")
 		} else {
 			mathStr("mat[")
-			for i = 0; i < mp.mDim; i++ {
-				minv = mp.mMin[i]
-				maxv = mp.mMax[i]
+			for i := range mp.mDim {
 				if i > 0 {
 					mathChr(',')
 				}
-				if minv != 0 {
+				if minv, maxv := mp.mMin[i], mp.mMax[i]; minv != 0 {
 					mathFmt("%d:%d", minv, maxv)
 				} else {
 					mathFmt("%d", maxv+1)
@@ -2451,53 +1639,25 @@ func printestr(vp *Value) {
 			}
 			mathChr(']')
 		}
-		table = mp.mTable[:mp.mSize]
+		printinit(mp.mTable, printestr)
 	case V_OBJ:
-		op = vp.vObj()
+		op := vp.vObj()
 		mathFmt("obj %s", objtypename(op.oActions.oaIndex))
-		table = op.oTable[:op.oActions.oaCount]
+		printinit(op.oTable, printestr)
 	case V_BLOCK, V_NBLOCK:
 		mathStr("blk(")
-		if vp.vType == V_BLOCK {
-			bp = vp.vBlock()
-		} else {
+		if vp.vType == V_NBLOCK {
 			mathFmt("\"%s\",", vp.vNblock().name)
-			bp = vp.vNblock().blk
 		}
-		i = bp.datalen
-		mathFmt("%d,%d)", i, bp.blkchunk)
-		if i > 0 {
-			mathStr("={")
-			for j, c := range bp.data[:i] {
-				if j > 0 {
-					mathChr(',')
-				}
-				mathFmt("%d", c)
-			}
-			mathChr('}')
-		}
-		return
+		blk := blockOf(vp)
+		mathFmt("%d,%d)", blk.datalen, blk.blkchunk)
+		printinit(blk.data[:blk.datalen], func(c *uint8) { mathFmt("%d", *c) })
 	default:
 		mathStr("\"???\"")
-		return
-	}
-	if len(table) > 0 {
-		mathStr("={")
-		for j := range table {
-			if j > 0 {
-				mathChr(',')
-			}
-			printestr(&table[j])
-		}
-		mathChr('}')
 	}
 }
 
-// configPrint: print a configuration value
-//
-// given:
-//
-//	cfg             what to print
+// configPrint prints the parameters of a configuration.
 func configPrint(cfg *Config) {
 	if cfg == nil || cfg.epsilon == nil {
 		mathError("CONFIG value is invalid")

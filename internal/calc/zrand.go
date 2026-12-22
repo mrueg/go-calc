@@ -83,20 +83,19 @@ func randreseed64(seed zvalue) zvalue {
 
 // skipStates advances the state by RAND_SKIP values when it is time.
 func (s *Rand) skipStates(shuffle bool) {
-	if s.needToSkip <= 0 {
-		for sk := 0; sk < RAND_SKIP; sk++ {
-			s.advance()
-			if shuffle {
-				indx := s.index()
-				s.shuf[indx] = s.slot[s.k]
-			}
-		}
-		s.needToSkip = RAND_CONSEQ_USE
-		if conf.calcDebug&CALCDBG_RAND != 0 {
-			printf("rand: skipped %d states\n", RAND_SKIP)
-		}
-	} else {
+	if s.needToSkip > 0 {
 		s.needToSkip--
+		return
+	}
+	for range RAND_SKIP {
+		s.advance()
+		if shuffle {
+			s.shuf[s.index()] = s.slot[s.k]
+		}
+	}
+	s.needToSkip = RAND_CONSEQ_USE
+	if conf.calcDebug&CALCDBG_RAND != 0 {
+		printf("rand: skipped %d states\n", RAND_SKIP)
 	}
 }
 
@@ -157,7 +156,7 @@ func zsrand(pseed *zvalue, pmat100 *Matrix) *Rand {
 		if pmat100.mSize < S100 {
 			mathError("matrix for srand has < 100 elements")
 		}
-		for i := 0; i < S100; i++ {
+		for i := range S100 {
 			v := &pmat100.mTable[i]
 			if v.vType != V_NUM || qisfrac(v.vNum()) {
 				mathError("matrix for srand must contain ints")
@@ -169,7 +168,7 @@ func zsrand(pseed *zvalue, pmat100 *Matrix) *Rand {
 		zscram := randreseed64(*pseed)
 		if !ziszero(zscram) {
 			shufxor := ztofull(zscram)
-			for i := 0; i < S100; i++ {
+			for i := range S100 {
 				s100.slot[i] ^= shufxor
 			}
 		}
@@ -179,14 +178,11 @@ func zsrand(pseed *zvalue, pmat100 *Matrix) *Rand {
 				var q zvalue
 				indx := zdivi(zscram, i+1, &q)
 				zscram = q
-				if indx == i {
-					continue
-				}
 				s100.slot[i], s100.slot[indx] = s100.slot[indx], s100.slot[i]
 			}
 		}
 	}
-	for i := 0; i < SHUFCNT; i++ {
+	for i := range SHUFCNT {
 		s100.skipStates(false)
 		s100.advance()
 		s100.shuf[i] = s100.slot[s100.k]
@@ -242,12 +238,12 @@ func (w *bitWriter) value(total int) zvalue {
 
 // zrand returns cnt random bits.
 func zrand(cnt int) zvalue {
-	if cnt <= 0 {
-		if cnt == 0 {
-			return zero
-		}
+	switch {
+	case cnt == 0:
+		return zero
+	case cnt < 0:
 		mathError("negative zrand bit count")
-	} else if cnt > 1<<31 {
+	case cnt > 1<<31:
 		mathError("huge rand bit count in internal zrand function")
 	}
 	initRandState()
@@ -278,14 +274,15 @@ func zrand(cnt int) zvalue {
 // zrandskip skips cnt random bits.
 func zrandskip(cnt int) {
 	initRandState()
-	if s100.bits > 0 && s100.bits <= cnt {
-		cnt -= s100.bits
-		s100.bits = 0
-		s100.buffer = [SLEN]uint64{}
-	} else if s100.bits > 0 && s100.bits > cnt {
+	if s100.bits > cnt {
 		s100.buffer[0] <<= uint(cnt)
 		s100.bits -= cnt
 		return
+	}
+	if s100.bits > 0 {
+		cnt -= s100.bits
+		s100.bits = 0
+		s100.buffer = [SLEN]uint64{}
 	}
 	for cnt >= SBITS {
 		s100.next()
@@ -308,14 +305,11 @@ func zrandrange(low, beyond zvalue) zvalue {
 		return low
 	}
 	bitlen := 1 + zhighbit(zsub(rng, one))
-	var rval zvalue
 	for {
-		rval = zrand(bitlen)
-		if zrel(rval, rng) < 0 {
-			break
+		if rval := zrand(bitlen); zrel(rval, rng) < 0 {
+			return zadd(rval, low)
 		}
 	}
-	return zadd(rval, low)
 }
 
 // irand returns a random integer in [0, s).
@@ -344,12 +338,10 @@ func randcmp(s1, s2 *Rand) bool {
 		mathError("randcmp: state NULL")
 	}
 	if s1.seeded == 0 {
-		if s2.seeded == 0 {
-			return false
-		}
-		return randcmp(s2, &initS100)
-	} else if s2.seeded == 0 {
-		return randcmp(s1, &initS100)
+		s1 = &initS100
+	}
+	if s2.seeded == 0 {
+		s2 = &initS100
 	}
 	return *s1 != *s2
 }

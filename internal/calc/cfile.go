@@ -308,6 +308,11 @@ func fopen(name, mode string) (*File, error) {
 	}
 	fp := newFile(f)
 	fp.appendTo = mode[0] == 'a'
+	if fp.appendTo && !plus {
+		// As in glibc, the position of a file open only for appending
+		// starts at the end.
+		_, _ = f.Seek(0, io.SeekEnd)
+	}
 	return fp, nil
 }
 
@@ -350,8 +355,7 @@ var errno int
 
 // errnoOf extracts the system error number from an error.
 func errnoOf(err error) int {
-	var e syscall.Errno
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[syscall.Errno](err); ok {
 		return int(e)
 	}
 	if err == nil {

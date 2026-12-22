@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -59,7 +61,7 @@ func opensearchfile(name, pathlist, extension string, rdOnce bool) int {
 	}
 	var path string
 	i := -1
-	for _, dir := range strings.Split(pathlist, ":") {
+	for dir := range strings.SplitSeq(pathlist, ":") {
 		path = name
 		if dir != "" {
 			path = dir + "/" + name
@@ -97,7 +99,7 @@ func fPathopen(name, mode, pathlist string) (*File, string) {
 	if isAbsoluteName(name) {
 		pathlist = ""
 	}
-	for _, dir := range strings.Split(pathlist, ":") {
+	for dir := range strings.SplitSeq(pathlist, ":") {
 		path := name
 		if dir != "" {
 			path = dir + "/" + name
@@ -162,6 +164,7 @@ func fOpen(name, mode string) *File {
 	return fp
 }
 
+// pushinput makes ip the current input.  It returns -2 if there are too many.
 func pushinput(ip *input) int {
 	if len(inputs) >= MAXDEPTH {
 		return -2
@@ -216,6 +219,7 @@ func resetinput() {
 	noprompt = false
 }
 
+// setprompt sets the prompt for the next line of terminal input.
 func setprompt(str string) {
 	prompt = str
 	noprompt = false
@@ -285,9 +289,13 @@ func ttychar() int {
 		cip.ttystr = cip.ttystr[1:]
 		return ch
 	}
+	p := prompt
+	if noprompt {
+		p = ""
+	}
 	abortlevel.Store(0)
 	inputwait.Store(true)
-	line := histGetline(tern(noprompt, "", prompt))
+	line := histGetline(p)
 	inputwait.Store(false)
 	if line == "" {
 		return EOF
@@ -315,8 +323,14 @@ func ttychar() int {
 	return int(line[0])
 }
 
-// system runs a command with the shell, like C's system(3).
+// systemRunning is set while system runs a command.
+var systemRunning atomic.Bool
+
+// system runs a command with the shell, like C's system(3).  Meanwhile calc
+// itself ignores interrupts.
 func system(cmd string) int {
+	systemRunning.Store(true)
+	defer systemRunning.Store(false)
 	c := exec.Command("/bin/sh", "-c", cmd)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := c.Run()
@@ -334,6 +348,7 @@ func system(cmd string) int {
 // inputisterminal reports whether input comes from the terminal.
 func inputisterminal() bool { return cip == nil || !cip.isStr && cip.fp == nil }
 
+// inputlevel returns the number of inputs that wait for the current one.
 func inputlevel() int { return len(inputs) - 1 }
 
 // inputname returns the name of the file being read, "" if there is none.
@@ -344,6 +359,7 @@ func inputname() string {
 	return cip.name
 }
 
+// linenumber returns the number of the line being read.
 func linenumber() int {
 	if cip != nil {
 		return cip.line
@@ -362,9 +378,12 @@ func reread() {
 	}
 }
 
-// runrcfiles reads the startup files.
+// runrcfiles reads the startup files.  It removes each one from calcrc
+// first, so that a call after an error goes on with the next file.
 func runrcfiles() {
-	for _, p := range strings.Split(calcrc, ":") {
+	for calcrc != "" {
+		var p string
+		p, calcrc, _ = strings.Cut(calcrc, ":")
 		if p == "" {
 			continue
 		}
@@ -379,16 +398,13 @@ func runrcfiles() {
 	}
 }
 
+// isinoderead returns the position of a file in readset, or -1.
 func isinoderead(st *syscall.Stat_t) int {
 	dev, ino := devIno(st)
-	for i, r := range readset {
-		if r.dev == dev && r.ino == ino {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(readset, func(r readEntry) bool { return r.dev == dev && r.ino == ino })
 }
 
+// addreadset remembers a file that was read.
 func addreadset(name, path string, st *syscall.Stat_t) {
 	dev, ino := devIno(st)
 	e := readEntry{name, path, dev, ino}
@@ -399,6 +415,7 @@ func addreadset(name, path string, st *syscall.Stat_t) {
 	readset = append(readset, e)
 }
 
+// eprintf prints to standard error, after what was printed before.
 func eprintf(format string, args ...any) {
 	stdout.flush()
 	fmt.Fprintf(os.Stderr, format, args...)

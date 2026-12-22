@@ -75,7 +75,11 @@ func tokenmode(flag int) int {
 	}
 	newlines = flag&TM_NEWLINES != 0
 	allsyms = flag&TM_ALLSYMS != 0
-	setprompt(tern(newlines, conf.prompt1, conf.prompt2))
+	if newlines {
+		setprompt(conf.prompt1)
+	} else {
+		setprompt(conf.prompt2)
+	}
 	return oldflag
 }
 
@@ -294,10 +298,9 @@ func eatcomment() {
 
 // eatline skips the rest of the line.
 func eatline() {
-	for {
-		if ch := nextchar(); ch == '\n' || ch == EOF || ch == 0 {
-			break
-		}
+	ch := nextchar()
+	for ch != '\n' && ch != EOF && ch != 0 {
+		ch = nextchar()
 	}
 	reread()
 }
@@ -322,19 +325,7 @@ loop:
 		case '\\':
 			ch = nextchar()
 			if isoctal(ch) {
-				ch -= '0'
-				i := 2
-				for ; i > 0; i-- {
-					c := nextchar()
-					if !isoctal(c) {
-						break
-					}
-					ch = 8*ch + c - '0'
-				}
-				ch &= 0xff
-				if i > 0 {
-					reread()
-				}
+				ch = eatdigits(ch-'0', 8) & 0xff
 				break
 			}
 			switch ch {
@@ -361,18 +352,7 @@ loop:
 				reread()
 				continue
 			case 'x':
-				ch = 0
-				i := 2
-				for ; i > 0; i-- {
-					c := nextchar()
-					if c == EOF || !isxdigit(byte(c)) {
-						break
-					}
-					ch = 16*ch + digitval(byte(c))
-				}
-				if i > 0 {
-					reread()
-				}
+				ch = eatdigits(0, 16)
 			}
 		case '"', '\'':
 			if ch != quote {
@@ -396,6 +376,21 @@ loop:
 	curtoken.strindex = addstring(string(str))
 }
 
+// eatdigits reads up to two more digits of the character code n, in base 8
+// or 16, and returns the new code.
+func eatdigits(n, base int) int {
+	for range 2 {
+		c := nextchar()
+		if c == EOF || !isxdigit(byte(c)) || digitval(byte(c)) >= base {
+			reread()
+			break
+		}
+		n = base*n + digitval(byte(c))
+	}
+	return n
+}
+
+// digitval returns the value of a hexadecimal digit.
 func digitval(c byte) int {
 	switch {
 	case c >= 'a':
@@ -479,6 +474,8 @@ func tokennumber() int    { return curtoken.numindex }
 func tokensymbol() string { return curtoken.sym }
 func rescantoken()        { rescan = true }
 
+// locate puts the name of the file being read and the line number in front
+// of a message.
 func locate(msg string) string {
 	if name := inputname(); name != "" {
 		msg = fmt.Sprintf("\"%s\", line %d: ", name, linenumber()) + msg
