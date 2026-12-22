@@ -1931,7 +1931,7 @@ func getmatargs() {
 	rescantoken()
 	dim := 0
 	if gettoken() == T_RIGHTBRACKET {
-		addoptwo(OP_INDEXADDR, dim, b2i(false))
+		addoptwo(OP_INDEXADDR, dim, 0)
 		return
 	}
 	rescantoken()
@@ -1940,7 +1940,7 @@ func getmatargs() {
 		getopassignment()
 		switch gettoken() {
 		case T_RIGHTBRACKET:
-			addoptwo(OP_INDEXADDR, dim, b2i(false))
+			addoptwo(OP_INDEXADDR, dim, 0)
 			return
 		case T_COMMA:
 		default:

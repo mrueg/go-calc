@@ -56,12 +56,9 @@ func hashStateBytes(h *Hash) []byte {
 	return b[:min(len(b), h.unionsize)]
 }
 
-// hashInit initializes a hash state, allocating it if state is nil.
-func hashInit(typ int, state *Hash) *Hash {
-	if state == nil {
-		state = &Hash{}
-	}
-	*state = Hash{bytes: true}
+// hashInit returns a new, initialized hash state of type typ.
+func hashInit(typ int) *Hash {
+	state := &Hash{bytes: true}
 	for _, h := range htbl {
 		if typ == h.typ {
 			h.initState(state)
@@ -98,7 +95,7 @@ func hashFinal(state *Hash) zvalue { return state.final(state) }
 // hashLong adds an integer to the hash.
 func hashLong(typ int, longval int, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	state.chkpt(state)
 	state.bytes = false
@@ -131,7 +128,7 @@ func zhalfBytes(z zvalue) []byte {
 // hashZvalue adds an integer to the hash.
 func hashZvalue(typ int, zval zvalue, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	state.chkpt(state)
 	state.bytes = false
@@ -150,7 +147,7 @@ func hashZvalue(typ int, zval zvalue, state *Hash) *Hash {
 // hashNumber adds a rational number to the hash.
 func hashNumber(typ int, number *Number, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	state.chkpt(state)
 	state.bytes = false
@@ -165,7 +162,7 @@ func hashNumber(typ int, number *Number, state *Hash) *Hash {
 // hashComplex adds a complex number to the hash.
 func hashComplex(typ int, c *Complex, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	state.chkpt(state)
 	state.bytes = false
@@ -186,7 +183,7 @@ func hashComplex(typ int, c *Complex, state *Hash) *Hash {
 // hashUsb8 adds bytes to the hash.
 func hashUsb8(typ int, b []byte, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	if !state.bytes {
 		state.chkpt(state)
@@ -215,7 +212,7 @@ func fullBytes(w []uint64) []byte {
 // hashValue adds a value of any type to the hash.
 func hashValue(typ int, value *Value, state *Hash) *Hash {
 	if state == nil {
-		state = hashInit(typ, nil)
+		state = hashInit(typ)
 	}
 	switch value.vType {
 	case V_NULL:

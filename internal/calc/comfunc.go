@@ -380,19 +380,12 @@ func cLn(c *Complex, epsilon *Number) *Complex {
 //
 //	log(c) = ln(c) / ln(10)
 func cLog(c *Complex, epsilon *Number) *Complex {
-	needNewCln10 := b2i(true)
 	lnC := cLn(c, epsilon)
 	if ciszero(lnC) {
 		return lnC
 	}
-	if cln10Epsilon == nil {
+	if cln10Epsilon == nil || cln10 == nil || qcmp(cln10Epsilon, epsilon) {
 		cln10Epsilon = qcopy(epsilon)
-	} else if qcmp(cln10Epsilon, epsilon) {
-		cln10Epsilon = qcopy(epsilon)
-	} else if cln10 != nil {
-		needNewCln10 = b2i(false)
-	}
-	if needNewCln10 != 0 {
 		cln10 = cLn(cten, cln10Epsilon)
 	}
 	ret := cDiv(lnC, cln10)
@@ -403,19 +396,12 @@ func cLog(c *Complex, epsilon *Number) *Complex {
 //
 //	log(c) = ln(c) / ln(2)
 func cLog2(c *Complex, epsilon *Number) *Complex {
-	needNewCln2 := b2i(true)
 	lnC := cLn(c, epsilon)
 	if ciszero(lnC) {
 		return lnC
 	}
-	if cln2Epsilon == nil {
+	if cln2Epsilon == nil || cln2 == nil || qcmp(cln2Epsilon, epsilon) {
 		cln2Epsilon = qcopy(epsilon)
-	} else if qcmp(cln2Epsilon, epsilon) {
-		cln2Epsilon = qcopy(epsilon)
-	} else if cln2 != nil {
-		needNewCln2 = b2i(false)
-	}
-	if needNewCln2 != 0 {
 		cln2 = cLn(ctwo, cln2Epsilon)
 	}
 	ret := cDiv(lnC, cln2)

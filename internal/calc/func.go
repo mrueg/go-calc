@@ -4206,192 +4206,42 @@ func fOrd(vp *Value) Value {
 	return result
 }
 
-func fIsupper(vp *Value) Value {
+// ctypeTest tests the first character of a string, or an octet, with
+// pred; e is the error for any other type.
+func ctypeTest(vp *Value, e int, pred func(byte) bool) Value {
 	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
 	switch vp.vType {
 	case V_STR:
 		c = vp.vStr().at(0)
 	case V_OCTET:
 		c = vp.vOctet().get()
 	default:
-		return errorValue(E_ISUPPER)
+		return errorValue(e)
 	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isupper(c), 1, 0)))
-	return result
+	return numValue(itoq(b2i(pred(c))))
 }
 
-func fIslower(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISLOWER)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(islower(c), 1, 0)))
-	return result
-}
+func fIsupper(vp *Value) Value { return ctypeTest(vp, E_ISUPPER, isupper) }
 
-func fIsalnum(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISALNUM)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isalnum(c), 1, 0)))
-	return result
-}
+func fIslower(vp *Value) Value { return ctypeTest(vp, E_ISLOWER, islower) }
 
-func fIsalpha(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISALPHA)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isalpha(c), 1, 0)))
-	return result
-}
+func fIsalnum(vp *Value) Value { return ctypeTest(vp, E_ISALNUM, isalnum) }
 
-func fIscntrl(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISCNTRL)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(iscntrl(c), 1, 0)))
-	return result
-}
+func fIsalpha(vp *Value) Value { return ctypeTest(vp, E_ISALPHA, isalpha) }
 
-func fIsdigit(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISDIGIT)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isdigit(c), 1, 0)))
-	return result
-}
+func fIscntrl(vp *Value) Value { return ctypeTest(vp, E_ISCNTRL, iscntrl) }
 
-func fIsgraph(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISGRAPH)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isgraph(c), 1, 0)))
-	return result
-}
+func fIsdigit(vp *Value) Value { return ctypeTest(vp, E_ISDIGIT, isdigit) }
 
-func fIsprint(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISPRINT)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isprint(c), 1, 0)))
-	return result
-}
+func fIsgraph(vp *Value) Value { return ctypeTest(vp, E_ISGRAPH, isgraph) }
 
-func fIspunct(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISPUNCT)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(ispunct(c), 1, 0)))
-	return result
-}
+func fIsprint(vp *Value) Value { return ctypeTest(vp, E_ISPRINT, isprint) }
 
-func fIsspace(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISSPACE)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isspace(c), 1, 0)))
-	return result
-}
+func fIspunct(vp *Value) Value { return ctypeTest(vp, E_ISPUNCT, ispunct) }
 
-func fIsxdigit(vp *Value) Value {
-	var c byte
-	var result Value
-	result.vSubtype = V_NOSUBTYPE
-	switch vp.vType {
-	case V_STR:
-		c = vp.vStr().at(0)
-	case V_OCTET:
-		c = vp.vOctet().get()
-	default:
-		return errorValue(E_ISXDIGIT)
-	}
-	result.vType = V_NUM
-	result.setNum(itoq(tern(isxdigit(c), 1, 0)))
-	return result
-}
+func fIsspace(vp *Value) Value { return ctypeTest(vp, E_ISSPACE, isspace) }
+
+func fIsxdigit(vp *Value) Value { return ctypeTest(vp, E_ISXDIGIT, isxdigit) }
 
 func fProtect(count int, vals []*Value) Value {
 	var result Value
@@ -6788,7 +6638,7 @@ func fSha1(count int, vals []*Value) Value {
 	result.vSubtype = V_NOSUBTYPE
 	if count == 0 {
 		result.vType = V_HASH
-		result.setHash(hashInit(SHA1_HASH_TYPE, nil))
+		result.setHash(hashInit(SHA1_HASH_TYPE))
 	} else if count == 1 && vals[0].vType == V_HASH && vals[0].vHash().hashtype == SHA1_HASH_TYPE {
 		state = hashCopy(vals[0].vHash())
 		result.vType = V_NUM
@@ -6799,7 +6649,7 @@ func fSha1(count int, vals []*Value) Value {
 			state = hashCopy(vals[0].vHash())
 			i = 1
 		} else {
-			state = hashInit(SHA1_HASH_TYPE, nil)
+			state = hashInit(SHA1_HASH_TYPE)
 			i = 0
 		}
 		for {

@@ -549,7 +549,9 @@ func oAssign(fp *Func) {
 	} else {
 		tmp = *vp
 	}
-	if subtype&V_NONEWVALUE != 0 && comparevalue(vr, &tmp) {
+	// comparevalue may keep its argument's address, so it is given a
+	// copy: passing &tmp would move tmp to the heap on every assignment.
+	if subtype&V_NONEWVALUE != 0 && compareCopy(vr, tmp) {
 		freevalue(&tmp)
 		*stk(0) = errorValue(E_ASSIGN_7)
 		return
@@ -3026,3 +3028,7 @@ var (
 	errcount  int    // number of errors since the counter was reset
 	calcErrno int    // the last error
 )
+
+// compareCopy is comparevalue on a copy of v2, so that the caller's own
+// variable does not escape.
+func compareCopy(v1 *Value, v2 Value) bool { return comparevalue(v1, &v2) }

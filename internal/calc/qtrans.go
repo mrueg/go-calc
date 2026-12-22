@@ -771,7 +771,6 @@ func qln(q *Number, epsilon *Number) *Number {
 //	log(q) = ln(q) / ln(10)
 func qlog(q *Number, epsilon *Number) *Number {
 	var is10Power bool
-	needNewLn10 := b2i(true)
 	if qiszero(q) {
 		mathError("log of 0")
 	}
@@ -788,14 +787,8 @@ func qlog(q *Number, epsilon *Number) *Number {
 	if qiszero(lnQ) {
 		return lnQ
 	}
-	if ln10Epsilon == nil {
+	if ln10Epsilon == nil || ln10 == nil || qcmp(ln10Epsilon, epsilon) {
 		ln10Epsilon = qcopy(epsilon)
-	} else if qcmp(ln10Epsilon, epsilon) {
-		ln10Epsilon = qcopy(epsilon)
-	} else if ln10 != nil {
-		needNewLn10 = b2i(false)
-	}
-	if needNewLn10 != 0 {
 		ln10 = qln(qten, ln10Epsilon)
 	}
 	ret := qqdiv(lnQ, ln10)
@@ -806,7 +799,6 @@ func qlog(q *Number, epsilon *Number) *Number {
 //
 //	log(q) = ln(q) / ln(2)
 func qlog2(q *Number, epsilon *Number) *Number {
-	needNewLn2 := b2i(true)
 	if qiszero(q) {
 		mathError("log2 of 0")
 	}
@@ -821,14 +813,8 @@ func qlog2(q *Number, epsilon *Number) *Number {
 	if qiszero(lnQ) {
 		return lnQ
 	}
-	if ln2Epsilon == nil {
+	if ln2Epsilon == nil || ln2 == nil || qcmp(ln2Epsilon, epsilon) {
 		ln2Epsilon = qcopy(epsilon)
-	} else if qcmp(ln2Epsilon, epsilon) {
-		ln2Epsilon = qcopy(epsilon)
-	} else if ln2 != nil {
-		needNewLn2 = b2i(false)
-	}
-	if needNewLn2 != 0 {
 		ln2 = qln(qtwo, ln2Epsilon)
 	}
 	ret = qqdiv(lnQ, ln2)
