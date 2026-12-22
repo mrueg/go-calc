@@ -526,22 +526,11 @@ func uPfeWait4(name string, count int, vals []*Value) Value {
 // with a single fork and exec, which has the same effect.
 func uPfePfe(name string, count int, vals []*Value) Value {
 	const custname = "pfe"
-	var ia, oa, ea [2]int
-	if err := unix.Pipe(ia[:]); err != nil {
-		pfeError(custname, 1493, "(in) pipe", err)
-	}
-	if err := unix.Pipe(oa[:]); err != nil {
-		pfeError(custname, 1496, "(out) pipe", err)
-	}
-	if err := unix.Pipe(ea[:]); err != nil {
-		pfeError(custname, 1499, "(err) pipe", err)
-	}
+	// The arguments are checked before any pipe is made, so that an
+	// error does not leave pipes open.
 	pfeRefTypeRequire(custname, vals, 0, "in", V_NUM)
 	pfeRefTypeRequire(custname, vals, 1, "out", V_NUM)
 	pfeRefTypeRequire(custname, vals, 2, "err", V_NUM)
-	vals[0].vAddr().setNum(itoq(ia[1]))
-	vals[1].vAddr().setNum(itoq(oa[0]))
-	vals[2].vAddr().setNum(itoq(ea[0]))
 	pfeTypeRequire(custname, vals, 3, "args", V_LIST)
 	args := pfeArgs(custname, vals[3].vList())
 	if len(args) == 0 {
@@ -551,27 +540,58 @@ func uPfePfe(name string, count int, vals []*Value) Value {
 	if err != nil {
 		pfeError(custname, 1578, "execvp", err)
 	}
-	for _, fd := range []int{ia[1], oa[0], ea[0]} {
-		unix.CloseOnExec(fd)
+	// All ends are close-on-exec: ForkExec dup2s the child's ends onto
+	// its descriptors 0 to 2, which clears the flag there.  Every pipe
+	// made is closed again if an error follows.
+	var fds [6]int
+	opened, started := 0, false
+	defer func() {
+		if !started {
+			for _, fd := range fds[:opened] {
+				_ = unix.Close(fd)
+			}
+		}
+	}()
+	for i, what := range []string{"(in) pipe", "(out) pipe", "(err) pipe"} {
+		if err := cloexecPipe(fds[2*i : 2*i+2]); err != nil {
+			pfeError(custname, 1493+3*i, what, err)
+		}
+		opened += 2
 	}
+	// The child reads from the in pipe and writes to the other two.
+	childEnds := [3]int{fds[0], fds[3], fds[5]}
 	stdout.flush()
 	child, err := syscall.ForkExec(path, args, &syscall.ProcAttr{
 		Env:   os.Environ(),
-		Files: []uintptr{uintptr(ia[0]), uintptr(oa[1]), uintptr(ea[1])},
+		Files: []uintptr{uintptr(childEnds[0]), uintptr(childEnds[1]), uintptr(childEnds[2])},
 	})
 	if err != nil {
 		pfeError(custname, 1578, "execvp", err)
 	}
-	if err := unix.Close(ia[0]); err != nil {
-		pfeError(custname, 1517, "child: (parent in) close", err)
-	}
-	if err := unix.Close(oa[1]); err != nil {
-		pfeError(custname, 1520, "child: (parent out) close", err)
-	}
-	if err := unix.Close(ea[1]); err != nil {
-		pfeError(custname, 1523, "child: (parent err) close", err)
+	started = true
+	vals[0].vAddr().setNum(itoq(fds[1]))
+	vals[1].vAddr().setNum(itoq(fds[2]))
+	vals[2].vAddr().setNum(itoq(fds[4]))
+	for i, what := range []string{"in", "out", "err"} {
+		if err := unix.Close(childEnds[i]); err != nil {
+			pfeError(custname, 1517+3*i, "child: (parent "+what+") close", err)
+		}
 	}
 	return pfeNum(child)
+}
+
+// cloexecPipe makes a pipe whose ends are both close-on-exec.  It holds
+// syscall.ForkLock, as os.Pipe does where there is no pipe2 (darwin), so
+// that no child started meanwhile inherits the ends.
+func cloexecPipe(p []int) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := unix.Pipe(p); err != nil {
+		return err
+	}
+	unix.CloseOnExec(p[0])
+	unix.CloseOnExec(p[1])
+	return nil
 }
 
 func uPfePwrite(name string, count int, vals []*Value) Value {

@@ -52,9 +52,16 @@ func mathFill(str string, width int) {
 	}
 }
 
+// spaces is written in pieces by mathPad, so that padding allocates nothing.
+const spaces = "                                                                "
+
+// mathPad outputs n spaces, if n is positive.
 func mathPad(n int) {
+	for ; n > len(spaces); n -= len(spaces) {
+		mathStr(spaces)
+	}
 	if n > 0 {
-		mathStr(strings.Repeat(" ", n))
+		mathStr(spaces[:n])
 	}
 }
 
