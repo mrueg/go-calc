@@ -206,3 +206,47 @@ func TestPfeArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestInheritedDescriptors checks that descriptors from the parent are
+// listed as files, as the C version lists them.
+func TestInheritedDescriptors(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "in")
+	if err := os.WriteFile(in, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := os.Open(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	w, err := os.OpenFile(filepath.Join(dir, "out"), os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+	cmd := exec.Command(calcBin, "-q", `files(3); fgets(files(3)); files(4); fputs(files(4),"x\n"); fopen("in","r")`)
+	cmd.Dir = dir
+	cmd.Env = calcEnv(t.TempDir())
+	cmd.ExtraFiles = []*os.File{r, w}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := "\tFILE 3 \"descriptor[3]\" (r, pos 0) fileno: 3 \n\t\"hello\n\"\n\tFILE 4 \"descriptor[4]\" (w, pos 0) fileno: 4 \n\tFILE 5 \"in\" (r, pos 0) fileno: 5 \n"
+	if string(out) != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "out")); string(got) != "x\n" {
+		t.Errorf("descriptor 4 got %q, want %q", got, "x\n")
+	}
+}
+
+// TestPrintfWidth checks that a printf width too large to fit in memory is
+// an error.  The C version hangs.
+func TestPrintfWidth(t *testing.T) {
+	got := runCalc(t, t.TempDir(), "-q", `strprintf("%99999999999999999999d", 3)`)
+	if want := "printf width or precision is too large\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("got %q, want it to start with %q", got, want)
+	}
+}

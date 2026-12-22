@@ -1,10 +1,14 @@
 package calc
 
 import (
+	"fmt"
 	"io"
+	"math"
 	"math/big"
+	"os"
 	"strings"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -52,6 +56,32 @@ func fileInit() {
 	}
 	lastid = FILEID_STDERR
 	idnum = 3
+	// Descriptors inherited from the parent are listed as well, opened
+	// in the widest mode their access mode allows, as C's fdopen does.
+	// This relies on fileInit running before calc opens any file of its
+	// own and before anything starts Go's network poller.
+	for fd := 3; fd < MAXFILES; fd++ {
+		fl, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		if err != nil {
+			continue
+		}
+		var mode string
+		switch fl & unix.O_ACCMODE {
+		case unix.O_RDWR:
+			mode = "r+"
+		case unix.O_RDONLY:
+			mode = "r"
+		case unix.O_WRONLY:
+			mode = "w"
+		default:
+			continue
+		}
+		name := fmt.Sprintf("descriptor[%d]", fd)
+		initFileio(&files[idnum], name, mode, idnum, newFile(os.NewFile(uintptr(fd), name)))
+		ioindex[idnum] = idnum
+		idnum++
+		lastid++
+	}
 }
 
 // initFileio fills in a file table entry.
@@ -531,6 +561,13 @@ func idprintf(id int, format string, count int, vals []*Value) int {
 				precision = precision*10 + ch - '0'
 				ch = next()
 			}
+		}
+		// C keeps both in a long, which wraps the same way.  A value
+		// beyond 31 bits, the limit config("display") also sets, would
+		// not fit in memory: C hangs, and here it is an error.
+		if uint(width) > math.MaxInt32 || uint(precision) > math.MaxInt32 {
+			mathSetfp(stdout)
+			mathError("printf width or precision is too large")
 		}
 		if ch == 'l' {
 			ch = next()
