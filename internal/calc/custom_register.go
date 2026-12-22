@@ -7,15 +7,13 @@ var customReg [CUSTOM_REG_MAX + 1]Value
 
 func init() {
 	for i := range customReg {
-		customReg[i].vType = V_NUM
-		customReg[i].setNum(itoq(0))
+		customReg[i] = numValue(qzero)
 	}
 }
 
 // cRegister gets, and optionally sets, a custom register
 // (custom/c_register.c).
-func cRegister(name string, count int, vals []*Value) Value {
-	var result Value
+func cRegister(name string, vals []*Value) Value {
 	if vals[0].vType != V_NUM {
 		mathError("Non-numeric register number")
 	}
@@ -32,8 +30,9 @@ func cRegister(name string, count int, vals []*Value) Value {
 	if reg > CUSTOM_REG_MAX {
 		mathError("register is larger than CUSTOM_REG_MAX")
 	}
+	var result Value
 	copyvalue(&customReg[reg], &result)
-	if count == 2 {
+	if len(vals) == 2 {
 		copyvalue(vals[1], &customReg[reg])
 	}
 	return result

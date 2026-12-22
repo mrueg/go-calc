@@ -4,7 +4,7 @@ import "math/big"
 
 // cPmodm127 computes 2^(2^127-1) mod q (custom/c_pmodm127.c).  The C
 // version uses its own Barrett style reduction; the result is the same.
-func cPmodm127(name string, count int, vals []*Value) Value {
+func cPmodm127(name string, vals []*Value) Value {
 	if vals[0].vType != V_NUM {
 		mathError("Non-numeric argument for pmodm127")
 	}
@@ -15,7 +15,7 @@ func cPmodm127(name string, count int, vals []*Value) Value {
 		mathError("argument for pmodm127 <= 0")
 	}
 	q := vals[0].vNum().num
-	r := new(big.Int).Lsh(big.NewInt(1), 255)
+	r := new(big.Int).Lsh(one, 255)
 	for i := 8; i < 127; i++ {
 		if r.Cmp(q) >= 0 {
 			r.Mod(r, q)
@@ -26,7 +26,5 @@ func cPmodm127(name string, count int, vals []*Value) Value {
 	if r.Cmp(q) >= 0 {
 		r.Mod(r, q)
 	}
-	n := qalloc()
-	n.num = r
-	return numValue(n)
+	return numValue(qzint(r))
 }

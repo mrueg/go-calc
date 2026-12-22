@@ -92,13 +92,20 @@ func hashPrint(state *Hash) { state.print(state) }
 
 func hashFinal(state *Hash) zvalue { return state.final(state) }
 
-// hashLong adds an integer to the hash.
-func hashLong(typ int, longval int, state *Hash) *Hash {
+// hashStart prepares a hash, or a new one if state is nil, for data that is
+// not bytes.
+func hashStart(typ int, state *Hash) *Hash {
 	if state == nil {
 		state = hashInit(typ)
 	}
 	state.chkpt(state)
 	state.bytes = false
+	return state
+}
+
+// hashLong adds an integer to the hash.
+func hashLong(typ int, longval int, state *Hash) *Hash {
+	state = hashStart(typ, state)
 	if longval == 0 {
 		state.note(HASH_ZERO(state.base), state)
 		return state
@@ -127,11 +134,7 @@ func zhalfBytes(z zvalue) []byte {
 
 // hashZvalue adds an integer to the hash.
 func hashZvalue(typ int, zval zvalue, state *Hash) *Hash {
-	if state == nil {
-		state = hashInit(typ)
-	}
-	state.chkpt(state)
-	state.bytes = false
+	state = hashStart(typ, state)
 	if ziszero(zval) {
 		state.note(HASH_ZERO(state.base), state)
 		return state
@@ -146,11 +149,7 @@ func hashZvalue(typ int, zval zvalue, state *Hash) *Hash {
 
 // hashNumber adds a rational number to the hash.
 func hashNumber(typ int, number *Number, state *Hash) *Hash {
-	if state == nil {
-		state = hashInit(typ)
-	}
-	state.chkpt(state)
-	state.bytes = false
+	state = hashStart(typ, state)
 	state = hashZvalue(typ, number.num, state)
 	if qisfrac(number) {
 		state.note(HASH_DIV(state.base), state)
@@ -161,11 +160,7 @@ func hashNumber(typ int, number *Number, state *Hash) *Hash {
 
 // hashComplex adds a complex number to the hash.
 func hashComplex(typ int, c *Complex, state *Hash) *Hash {
-	if state == nil {
-		state = hashInit(typ)
-	}
-	state.chkpt(state)
-	state.bytes = false
+	state = hashStart(typ, state)
 	if ciszero(c) {
 		state.note(HASH_ZERO(state.base), state)
 		return state
@@ -214,68 +209,62 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 	if state == nil {
 		state = hashInit(typ)
 	}
+	// start begins a value whose type is part of the hash.
+	start := func() {
+		state.chkpt(state)
+		state.typ(value.vType, state)
+	}
 	switch value.vType {
 	case V_NULL:
 		state.chkpt(state)
 		state.bytes = true
 	case V_INT:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		state = hashInt(typ, value.vInt(), state)
 	case V_NUM:
 		state = hashNumber(typ, value.vNum(), state)
 	case V_COM:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		state = hashComplex(typ, value.vCom(), state)
 	case V_ADDR:
 		state = hashValue(typ, value.vAddr(), state)
 	case V_STR:
 		state = hashSTR(typ, value.vStr(), state)
 	case V_MAT:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		state.bytes = true
 		m := value.vMat()
-		for i := 0; i < m.mSize; i++ {
+		for i := range m.mSize {
 			state = hashValue(typ, &m.mTable[i], state)
 			state.bytes = false
 		}
 	case V_LIST:
-		state.chkpt(state)
-		state.typ(value.vType, state)
-		lp := value.vList()
-		i := 0
-		for ep := lp.lFirst; ep != nil && i < lp.lCount; ep = ep.eNext {
+		start()
+		for ep := value.vList().lFirst; ep != nil; ep = ep.eNext {
 			state = hashValue(typ, &ep.eValue, state)
 			state.bytes = false
-			i++
 		}
 	case V_ASSOC:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		state.bytes = true
-		ap := value.vAssoc()
-		for i := 0; i < ap.aSize; i++ {
-			for aep := ap.aTable[i]; aep != nil; aep = aep.eNext {
+		for _, aep := range value.vAssoc().aTable {
+			for ; aep != nil; aep = aep.eNext {
 				state = hashValue(typ, &aep.eValue, state)
 				state.bytes = false
 			}
 		}
 	case V_OBJ:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		state.bytes = true
 		op := value.vObj()
 		state = hashStr(typ, objtypename(op.oActions.oaIndex), state)
 		state.chkpt(state)
-		for i := 0; i < op.oActions.oaCount; i++ {
+		for i := range op.oActions.oaCount {
 			state = hashValue(typ, &op.oTable[i], state)
 			state.bytes = false
 		}
 	case V_FILE:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		var fileval zvalue
 		for _, get := range []func(int, *zvalue) int{getsize, getloc, getDevice, getInode} {
 			if get(value.vFile(), &fileval) == 0 {
@@ -285,8 +274,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 			}
 		}
 	case V_RAND:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		r := value.vRand()
 		state = hashInt(typ, r.seeded, state)
 		state = hashInt(typ, r.bits, state)
@@ -298,8 +286,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 		state.update(state, fullBytes(r.shuf[:]))
 		state.bytes = false
 	case V_RANDOM:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		r := value.vRandom()
 		state = hashInt(typ, r.seeded, state)
 		state = hashInt(typ, r.bits, state)
@@ -308,8 +295,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 		state = hashZvalue(typ, r.n, state)
 		state.bytes = false
 	case V_CONFIG:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		c := value.vConfig()
 		state = hashInt(typ, c.outmode, state)
 		state = hashInt(typ, c.outmode2, state)
@@ -363,8 +349,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 		state = hashBool(typ, c.dupvarWarn, state)
 		state = hashBool(typ, c.fractionSpace, state)
 	case V_HASH:
-		state.chkpt(state)
-		state.typ(value.vType, state)
+		start()
 		h := value.vHash()
 		// C calc hashes the address of the type function here; the
 		// hash type is the closest stable equivalent.
@@ -373,8 +358,7 @@ func hashValue(typ int, value *Value, state *Hash) *Hash {
 		state = hashInt(typ, h.base, state)
 		state = hashInt(typ, h.chunksize, state)
 		state = hashInt(typ, h.unionsize, state)
-		b := sha1StateBytes(&h.sha1)
-		state.update(state, b[:min(len(b), state.unionsize)])
+		state.update(state, hashStateBytes(h))
 		state.bytes = false
 	case V_BLOCK:
 		if blk := value.vBlock(); blk.datalen > 0 {

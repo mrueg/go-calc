@@ -1,5 +1,7 @@
 package calc
 
+import "slices"
+
 // Quick hashes of values, used for associations.  The hash values decide
 // the order in which elements of associations are listed, so they must be
 // the same as those of C calc.
@@ -87,7 +89,7 @@ func mathash(m *Matrix, val uint32) uint32 {
 		val = quasiFnv(uint32(m.mMin[i]), val)
 		val = quasiFnv(uint32(m.mMax[i]), val)
 	}
-	for i := 0; i < m.mSize && i < 16; i++ {
+	for i := range min(m.mSize, 16) {
 		val = hashvalue(&m.mTable[i], val)
 	}
 	skip := m.mSize/11 + 1
@@ -116,11 +118,8 @@ func randhash(r *Rand, val uint32) uint32 {
 	val = quasiFnv(uint32(r.k), val)
 	val = quasiFnv(uint32(r.bits), val)
 	val = quasiFnv(uint32(r.needToSkip), val)
-	var words []uint64
-	words = append(words, r.buffer[:]...)
-	words = append(words, uint64(uint32(r.j))|uint64(uint32(r.k))<<32, uint64(uint32(r.needToSkip)))
-	words = append(words, r.slot[:]...)
-	words = append(words, r.shuf[:]...)
+	indexes := []uint64{uint64(uint32(r.j)) | uint64(uint32(r.k))<<32, uint64(uint32(r.needToSkip))}
+	words := slices.Concat(r.buffer[:], indexes, r.slot[:], r.shuf[:])
 	for _, w := range words[:SLEN+SCNT+SHUFLEN] {
 		val = quasiFnv(uint32(w), val)
 	}
@@ -166,7 +165,7 @@ func configHash(cfg *Config, val uint32) uint32 {
 }
 
 func fnvStrhash(s string, val uint32) uint32 {
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		val = quasiFnv(schar(s[i]), val)
 	}
 	return val
@@ -183,7 +182,7 @@ func fnvSTRhash(str *String, val uint32) uint32 {
 func fnvZhash(z zvalue, val uint32) uint32 {
 	val += V_NUM
 	val = quasiFnv(uint32(b2i(zisneg(z))), val)
-	for i, n := 0, zhalves(z); i < n; i++ {
+	for i := range zhalves(z) {
 		val = quasiFnv(zword(z, i), val)
 	}
 	return val

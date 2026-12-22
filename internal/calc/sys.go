@@ -1,9 +1,10 @@
 package calc
 
 import (
-	"golang.org/x/sys/unix"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // rusageTimes returns the user and system time used by the process as

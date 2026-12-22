@@ -1,6 +1,10 @@
 package calc
 
-import "math/big"
+import (
+	"math/big"
+	"math/bits"
+	"slices"
+)
 
 // zfact computes the factorial of a number.
 func zfact(z zvalue) zvalue {
@@ -63,10 +67,10 @@ func docomb(z1, z2 zvalue, res *zvalue) int {
 	if zrel(temp, z2) < 0 {
 		count = ztofull(temp)
 	}
-	if count == 0 {
+	switch count {
+	case 0:
 		return 1
-	}
-	if count == 1 {
+	case 1:
 		return 2
 	}
 	mul, ans := z1, z1
@@ -116,6 +120,9 @@ func zjacobi(z1, z2 zvalue) int {
 	if !zispos(z1) || ziseven(z2) || zisneg(z2) {
 		return 0
 	}
+	if zisone(z2) {
+		return b2i(zisone(z1)) // as in C calc, although (z1 / 1) is 1
+	}
 	return big.Jacobi(z1, z2)
 }
 
@@ -129,11 +136,8 @@ func zfib(z zvalue) zvalue {
 		return zero
 	}
 	a, b := zero, one // F(k), F(k+1)
-	for i := 62; i >= 0; i-- {
+	for i := bits.Len(uint(n)) - 1; i >= 0; i-- {
 		// F(2k) = F(k)(2F(k+1) - F(k)), F(2k+1) = F(k)^2 + F(k+1)^2
-		if n>>uint(i) == 0 {
-			continue
-		}
 		c := zmul(a, zsub(zshift(b, 1), a))
 		d := zadd(zsquare(a), zsquare(b))
 		if n>>uint(i)&1 == 0 {
@@ -268,10 +272,10 @@ func zlog(z, base zvalue) int {
 		squares = append(squares, zsquare(top))
 	}
 	power := 0
-	for i := len(squares) - 1; i >= 0; i-- {
+	for _, square := range slices.Backward(squares) {
 		power <<= 1
-		if zrel(z, squares[i]) >= 0 {
-			zquo(z, squares[i], &z, 0)
+		if zrel(z, square) >= 0 {
+			zquo(z, square, &z, 0)
 			power++
 		}
 	}
@@ -358,9 +362,9 @@ func zfacrem(z1, z2 zvalue, rem *zvalue) int {
 		}
 		squares = append(squares, zsquare(squares[i]))
 	}
-	for i := len(squares) - 1; i >= 0; i-- {
-		for zrel(z1, squares[i]) >= 0 {
-			q, exact := quo(z1, squares[i])
+	for i, square := range slices.Backward(squares) {
+		for zrel(z1, square) >= 0 {
+			q, exact := quo(z1, square)
 			if !exact {
 				break
 			}

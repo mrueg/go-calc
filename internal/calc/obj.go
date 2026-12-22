@@ -1,5 +1,7 @@
 package calc
 
+import "slices"
+
 // Objects: user defined types with user defined operations.
 
 // Kinds of return values of object routines.
@@ -99,7 +101,6 @@ func showobjfuncs() {
 // objcall performs an action on objects, calling the user defined routine
 // for it or doing the default action.
 func objcall(action int, v1, v2, v3 *Value) Value {
-	var val, tmp Value
 	if action < 0 || action > OBJ_MAXFUNC {
 		mathError("Illegal action for object call")
 	}
@@ -127,90 +128,84 @@ func objcall(action int, v1, v2, v3 *Value) Value {
 		fp = findfunc(index)
 	}
 	if fp == nil {
-		switch oip.error {
-		case ERR_PRINT:
-			objprint(v1.vObj())
-			val.vType = V_NULL
-		case ERR_CMP:
-			val.vType = V_INT
-			if v1.vType != v2.vType {
-				val.setInt(1)
-				return val
-			}
-			val.setInt(b2i(objcmp(v1.vObj(), v2.vObj())))
-		case ERR_TEST:
-			val.vType = V_INT
-			val.setInt(b2i(objtest(v1.vObj())))
-		case ERR_POW:
-			if v2.vType != V_NUM {
-				mathError("Non-real power")
-			}
-			val = objpowi(v1, v2.vNum())
-		case ERR_ONE:
-			val.vType = V_NUM
-			val.setNum(qone)
-		case ERR_INC:
-			tmp.vType = V_NUM
-			tmp.setNum(qone)
-			val = objcall(OBJ_ADD, v1, &tmp, nil)
-		case ERR_DEC:
-			tmp.vType = V_NUM
-			tmp.setNum(qone)
-			val = objcall(OBJ_SUB, v1, &tmp, nil)
-		case ERR_SQUARE:
-			val = objcall(OBJ_MUL, v1, v1, nil)
-		case ERR_VALUE:
-			copyvalue(v1, &val)
-		case ERR_ASSIGN:
-			copyvalue(v2, &tmp)
-			tmp.vSubtype |= v1.vSubtype
-			freevalue(v1)
-			*v1 = tmp
-			val = Value{}
-		default:
-			mathError("Function \"%s\" is undefined", namefunc(index))
-		}
-		return val
+		return objdefault(oip.error, index, v1, v2)
 	}
 	if oip.args > 3 {
 		mathError("Bad number of args to calculate")
 	}
 	for _, v := range []*Value{v1, v2, v3}[:oip.args] {
-		sp++
-		stk(0).vType = V_ADDR
-		stk(0).vSubtype = V_NOSUBTYPE
-		stk(0).setAddr(v)
+		arg := Value{vType: V_ADDR}
+		arg.setAddr(v)
+		push(arg)
 	}
 	calculate(fp, oip.args)
+	val := popv()
 	switch oip.retval {
 	case A_VALUE:
-		val = *stk(0)
-		*stk(0) = Value{}
-		sp--
-		return val
+		return *val
 	case A_UNDEF:
-		freevalue(stk(0))
-		sp--
-		val.vType = V_NULL
+		return Value{}
 	case A_INT:
-		if stk(0).vType != V_NUM || qisfrac(stk(0).vNum()) {
+		if val.vType != V_NUM || qisfrac(val.vNum()) {
 			mathError("Integer return value required")
 		}
-		index = qtoi(stk(0).vNum())
-		*stk(0) = Value{}
-		sp--
-		val.vType = V_INT
-		val.setInt(index)
-	default:
-		mathError("Bad object return")
+		return intValue(qtoi(val.vNum()))
 	}
-	return val
+	mathError("Bad object return")
+	return Value{}
+}
+
+// objdefault does the default action for a routine that is not defined.
+// index is that of the name of the missing function.
+func objdefault(deflt, index int, v1, v2 *Value) Value {
+	switch deflt {
+	case ERR_PRINT:
+		objprint(v1.vObj())
+	case ERR_CMP:
+		return intValue(b2i(v1.vType != v2.vType || objcmp(v1.vObj(), v2.vObj())))
+	case ERR_TEST:
+		return intValue(b2i(objtest(v1.vObj())))
+	case ERR_POW:
+		if v2.vType != V_NUM {
+			mathError("Non-real power")
+		}
+		return objpowi(v1, v2.vNum())
+	case ERR_ONE:
+		return numValue(qone)
+	case ERR_INC:
+		one := numValue(qone)
+		return objcall(OBJ_ADD, v1, &one, nil)
+	case ERR_DEC:
+		one := numValue(qone)
+		return objcall(OBJ_SUB, v1, &one, nil)
+	case ERR_SQUARE:
+		return objcall(OBJ_MUL, v1, v1, nil)
+	case ERR_VALUE:
+		var val Value
+		copyvalue(v1, &val)
+		return val
+	case ERR_ASSIGN:
+		var val Value
+		copyvalue(v2, &val)
+		val.vSubtype |= v1.vSubtype
+		*v1 = val
+	default:
+		mathError("Function \"%s\" is undefined", namefunc(index))
+	}
+	return Value{}
+}
+
+// intValue returns a value of type V_INT.
+func intValue(i int) Value {
+	v := Value{vType: V_INT}
+	v.setInt(i)
+	return v
 }
 
 // objprint prints the elements of an object.
 func objprint(op *Object) {
 	mathFmt("obj %s {", namestr(&objectnames, op.oActions.oaIndex))
-	for i := 0; i < op.oActions.oaCount; i++ {
+	for i := range op.oActions.oaCount {
 		if i != 0 {
 			mathStr(", ")
 		}
@@ -259,8 +254,7 @@ func objpowi(vp *Value, q *Number) Value {
 	case 0:
 		return objcall(OBJ_ONE, vp, nil, nil)
 	case 1:
-		var res Value
-		res.vType = V_OBJ
+		res := Value{vType: V_OBJ}
 		res.setObj(objcopy(vp.vObj()))
 		return res
 	case -1:
@@ -293,34 +287,21 @@ func objpowi(vp *Value, q *Number) Value {
 }
 
 // defineobject defines an object type with the given element indices.  It
-// returns 0 on success or if the same type is defined again, and 1 if a
-// different type of that name exists.
-func defineobject(name string, indices []int, count int) int {
+// returns false if a different type of that name exists.
+func defineobject(name string, indices []int) bool {
 	hp := &objectnames
 	if index := findstr(hp, name); index >= 0 {
-		oap := objects[index]
-		if oap.oaCount == count {
-			for i := 0; ; i++ {
-				if i >= count {
-					return 0
-				}
-				if oap.oaElements[i] != indices[i] {
-					break
-				}
-			}
-		}
-		return 1
+		return slices.Equal(objects[index].oaElements, indices)
 	}
-	oap := &ObjectActions{oaCount: count, oaElements: make([]int, count)}
+	oap := &ObjectActions{oaCount: len(indices), oaElements: slices.Clone(indices)}
 	for i := range oap.oaIndices {
 		oap.oaIndices[i] = -1
 	}
-	copy(oap.oaElements, indices[:count])
 	addstr(hp, name)
 	oap.oaIndex = findstr(hp, name)
 	objects = append(objects, nil)
 	objects[oap.oaIndex] = oap
-	return 0
+	return true
 }
 
 // checkobject returns the index of an object type or -1.
@@ -342,9 +323,8 @@ func objtypename(index int) string { return namestr(&objectnames, index) }
 
 // objoffset returns the position of an element in an object or -1.
 func objoffset(op *Object, index int) int {
-	oap := op.oActions
-	for offset := oap.oaCount - 1; offset >= 0; offset-- {
-		if oap.oaElements[offset] == index {
+	for offset, element := range slices.Backward(op.oActions.oaElements) {
+		if element == index {
 			return offset
 		}
 	}
@@ -362,8 +342,7 @@ func objalloc(index int) *Object {
 	}
 	op := &Object{oActions: oap, oTable: make([]Value, oap.oaCount)}
 	for i := range op.oTable {
-		op.oTable[i].vType = V_NUM
-		op.oTable[i].setNum(qzero)
+		op.oTable[i] = numValue(qzero)
 	}
 	return op
 }
@@ -386,11 +365,11 @@ func showobjtypes() {
 	for index := range objectnames.list {
 		oap := objects[index]
 		printf("\t%s\t{", namestr(&objectnames, index))
-		for i := 0; i < oap.oaCount; i++ {
+		for i, element := range oap.oaElements {
 			if i != 0 {
 				printf(",")
 			}
-			printf("%s", namestr(&elements, oap.oaElements[i]))
+			printf("%s", namestr(&elements, element))
 		}
 		printf("}\n")
 	}

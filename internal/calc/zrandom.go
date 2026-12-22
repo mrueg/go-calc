@@ -1,6 +1,9 @@
 package calc
 
-import "math/big"
+import (
+	"math/big"
+	"math/bits"
+)
 
 // The Blum-Blum-Shub pseudo-random generator used by random(),
 // randombit() and srandom().  Each squaring modulo n yields the low loglogn
@@ -44,15 +47,9 @@ func initBlumState() {
 }
 
 // loglogFor returns the number of bits to produce per squaring for a
-// modulus.
+// modulus: the logarithm of its length in bits, from 1 to 31.
 func loglogFor(n zvalue) int {
-	nlen := zhighbit(n)
-	loglogn := BASEB - 1
-	if nlen > 0 && nlen <= TOPHALF {
-		for loglogn = BASEB - 1; 1<<loglogn > nlen && loglogn > 1; loglogn-- {
-		}
-	}
-	return loglogn
+	return min(max(bits.Len(uint(zhighbit(n)))-1, 1), BASEB-1)
 }
 
 // zsrandom1 seeds the generator, returning the previous state if needRet.
@@ -63,20 +60,20 @@ func zsrandom1(seed zvalue, needRet bool) *Random {
 	if needRet {
 		ret = randomcopy(&blum)
 	}
-	if ziszero(seed) {
+	switch {
+	case ziszero(seed):
 		blum = initBlum
-	} else if !zisneg(seed) && zge32b(seed) {
+	case zispos(seed) && zge32b(seed):
 		r := seed
-		var lastR zvalue
 		for {
-			lastR = r
+			lastR := r
 			r = zsquaremod(lastR, blum.n)
 			if zrel(r, lastR) <= 0 {
 				break
 			}
 		}
 		blum.r = r
-	} else {
+	default:
 		mathError("srandom seed must be 0 or >= 2^32")
 	}
 	blum.bits = 0
@@ -89,12 +86,15 @@ func zsrandom1(seed zvalue, needRet bool) *Random {
 func zsrandom2(seed, newn zvalue) *Random {
 	initBlumState()
 	ret := randomcopy(&blum)
-	if !zisneg(newn) && !zge32b(newn) {
+	switch {
+	case zisneg(newn):
+		mathError("srandom newn must be [1,20] or >= 2^32")
+	case !zge32b(newn):
 		if ziszero(newn) {
 			mathError("srandom newn == 0 reserved for future use")
 		}
 		set := z1tol(newn)
-		if !zistiny(newn) || set > BLUM_PREGEN {
+		if set > BLUM_PREGEN {
 			mathError("srandom small newn must be [1,20]")
 		}
 		p := &blumPregen[set-1]
@@ -106,20 +106,11 @@ func zsrandom2(seed, newn zvalue) *Random {
 		} else {
 			zsrandom1(seed, false)
 		}
-	} else if !zisneg(newn) {
+	default:
 		if zword(newn, 0)%4 != 1 {
 			mathError("srandom large newn must be 1 mod 4")
 		}
-		blum.n = newn
-		blum.loglogn = loglogFor(newn)
-		blum.mask = 1<<uint(blum.loglogn) - 1
-		if ziszero(seed) {
-			zsrandom1(zRdefault, false)
-		} else {
-			zsrandom1(seed, false)
-		}
-	} else {
-		mathError("srandom newn must be [1,20] or >= 2^32")
+		seedModulus(newn, seed)
 	}
 	blum.bits = 0
 	blum.buffer = 0
@@ -139,17 +130,20 @@ func zsrandom4(seed, ip, iq zvalue, trials int) *Random {
 	if !znextcand(iq, trials, zero, three, four, &q) {
 		mathError("failed to find 2nd Blum prime")
 	}
-	blum.n = zmul(p, q)
-	blum.loglogn = loglogFor(blum.n)
-	blum.mask = 1<<uint(blum.loglogn) - 1
-	if ziszero(seed) {
-		zsrandom1(zRdefault, false)
-	} else {
-		zsrandom1(seed, false)
-	}
-	blum.bits = 0
-	blum.buffer = 0
+	seedModulus(zmul(p, q), seed)
 	return ret
+}
+
+// seedModulus sets the modulus and seeds the generator, with a default seed
+// if seed is zero.
+func seedModulus(n, seed zvalue) {
+	blum.n = n
+	blum.loglogn = loglogFor(n)
+	blum.mask = lowhalf(blum.loglogn)
+	if ziszero(seed) {
+		seed = zRdefault
+	}
+	zsrandom1(seed, false)
 }
 
 // zsetrandom sets the state, if state is not nil, and returns the previous
@@ -169,22 +163,22 @@ func (b *Random) square() uint32 {
 	return zword(b.r, 0)
 }
 
+// lowhalf returns a mask of the low n bits.
 func lowhalf(n int) uint32 { return uint32(1)<<uint(n) - 1 }
 
 // zrandomskip skips cnt random bits.
 func zrandomskip(cnt int) {
 	initBlumState()
 	loglogn := blum.loglogn
+	if blum.bits > cnt {
+		blum.buffer >>= uint(cnt)
+		blum.bits -= cnt
+		return
+	}
 	if blum.bits > 0 {
-		if blum.bits <= cnt {
-			cnt -= blum.bits
-			blum.bits = 0
-			blum.buffer = 0
-		} else {
-			blum.buffer >>= uint(cnt)
-			blum.bits -= cnt
-			return
-		}
+		cnt -= blum.bits
+		blum.bits = 0
+		blum.buffer = 0
 	}
 	for cnt >= loglogn {
 		blum.square()
@@ -199,12 +193,12 @@ func zrandomskip(cnt int) {
 
 // zrandom returns cnt random bits.
 func zrandom(cnt int) zvalue {
-	if cnt <= 0 {
-		if cnt == 0 {
-			return zero
-		}
+	switch {
+	case cnt == 0:
+		return zero
+	case cnt < 0:
 		mathError("negative zrandom bit count")
-	} else if cnt > 1<<31 {
+	case cnt > 1<<31:
 		mathError("huge random count in internal zrandom function")
 	}
 	initBlumState()
@@ -215,7 +209,7 @@ func zrandom(cnt int) zvalue {
 	if blum.bits > 0 {
 		if left <= blum.bits {
 			v := blum.buffer >> uint(blum.bits-left)
-			blum.buffer &= 1<<uint(blum.bits-left) - 1
+			blum.buffer &= lowhalf(blum.bits - left)
 			blum.bits -= left
 			return big.NewInt(int64(v))
 		}
@@ -245,14 +239,11 @@ func zrandomrange(low, beyond zvalue) zvalue {
 		return low
 	}
 	bitlen := 1 + zhighbit(zsub(rng, one))
-	var rval zvalue
 	for {
-		rval = zrandom(bitlen)
-		if zrel(rval, rng) < 0 {
-			break
+		if rval := zrandom(bitlen); zrel(rval, rng) < 0 {
+			return zadd(rval, low)
 		}
 	}
-	return zadd(rval, low)
 }
 
 func randomcopy(state *Random) *Random {
@@ -270,17 +261,12 @@ func randomcmp(s1, s2 *Random) bool {
 		mathError("randomcmp: state NULL")
 	}
 	if s1.seeded == 0 {
-		if s2.seeded == 0 {
-			return false
-		}
-		return randomcmp(s2, &initBlum)
-	} else if s2.seeded == 0 {
-		return randomcmp(s1, &initBlum)
+		s1 = &initBlum
 	}
-	if s1.loglogn != s2.loglogn || s1.mask != s2.mask {
-		return true
+	if s2.seeded == 0 {
+		s2 = &initBlum
 	}
-	if s1.bits != s2.bits || s1.buffer != s2.buffer {
+	if s1.loglogn != s2.loglogn || s1.mask != s2.mask || s1.bits != s2.bits || s1.buffer != s2.buffer {
 		return true
 	}
 	return zcmp(s1.r, s2.r) && zcmp(s1.n, s2.n)

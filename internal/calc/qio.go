@@ -1,13 +1,33 @@
 package calc
 
-// qprintnum: Print a number in the specified output mode.
-// If MODE_DEFAULT is given, then the default output mode is used.
-// Any approximate output is flagged with a leading tilde.
-// Integers are always printed as themselves.
+import (
+	"cmp"
+	"strconv"
+	"strings"
+)
+
+// printTilde flags the number that follows as an approximation, if so
+// configured.
+func printTilde() {
+	if conf.tildeOk {
+		mathChr('~')
+		if conf.tildeSpace {
+			mathChr(' ')
+		}
+	}
+}
+
+func printSlash() {
+	if conf.fractionSpace {
+		mathStr(" / ")
+	} else {
+		mathChr('/')
+	}
+}
+
+// qprintnum prints a number in the specified output mode, MODE_DEFAULT being
+// the configured ones.  Approximate output is flagged with a leading tilde.
 func qprintnum(q *Number, outmode int, outdigits int) {
-	var tmpval Number
-	var prec int
-	var exp int
 	outmode2 := MODE2_OFF
 	if outmode == MODE_DEFAULT {
 		outmode = conf.outmode
@@ -15,89 +35,46 @@ func qprintnum(q *Number, outmode int, outdigits int) {
 	}
 	switch outmode {
 	case MODE_INT:
-		if conf.tildeOk && qisfrac(q) {
-			mathChr('~')
-			if conf.tildeSpace && qisfrac(q) {
-				mathChr(' ')
-			}
+		if qisfrac(q) {
+			printTilde()
 		}
 		qprintfd(q, 0)
 	case MODE_REAL:
-		prec = qdecplaces(q)
-		if prec < 0 || prec > outdigits {
-			if conf.tildeOk {
-				mathChr('~')
-				if conf.tildeSpace {
-					mathChr(' ')
-				}
-			}
+		prec := qdecplaces(q)
+		inexact := prec < 0 || prec > outdigits
+		if inexact {
+			printTilde()
 		}
-		if conf.fullzero || prec < 0 || prec > outdigits {
+		if conf.fullzero || inexact {
 			prec = outdigits
 		}
 		qprintff(q, 0, prec)
 	case MODE_FRAC:
 		qprintfr(q, 0, false)
-	case MODE_EXP:
+	case MODE_EXP, MODE_ENG:
 		if qiszero(q) {
 			mathChr('0')
 			return
 		}
-		tmpval = *q
-		tmpval.num = zabs(tmpval.num)
-		exp = qilog10(&tmpval)
+		exp := qilog10(q)
 		if exp == 0 {
 			qprintnum(q, MODE_REAL, outdigits)
 			return
 		}
-		tmpval.num = one
-		tmpval.den = one
-		if exp > 0 {
-			tmpval.den = ztenpow(exp)
-		} else {
-			tmpval.num = ztenpow(-exp)
+		if outmode == MODE_ENG {
+			// Round down to a multiple of 3.
+			exp -= (exp%3 + 3) % 3
 		}
-		q = qmul(q, &tmpval)
-		qprintnum(q, MODE_REAL, outdigits)
-		mathFmt("e%d", exp)
-	case MODE_ENG:
-		if qiszero(q) {
-			mathChr('0')
-			return
-		}
-		tmpval = *q
-		tmpval.num = zabs(tmpval.num)
-		exp = qilog10(&tmpval)
-		if exp == 0 {
-			qprintnum(q, MODE_REAL, outdigits)
-			return
-		}
-		tmpval.num = one
-		tmpval.den = one
-		if exp > 0 {
-			exp -= exp % 3
-			tmpval.den = ztenpow(exp)
-		} else {
-			remainder := exp % 3
-			if remainder != 0 {
-				exp -= remainder + 3
-			}
-			tmpval.num = ztenpow(-exp)
-		}
-		q = qmul(q, &tmpval)
-		qprintnum(q, MODE_REAL, outdigits)
+		qprintnum(qmul(q, qtenpow(-exp)), MODE_REAL, outdigits)
 		if exp != 0 {
 			mathFmt("e%d", exp)
 		}
 	case MODE_REAL_AUTO:
-		P := tern(conf.outdigits != 0, conf.outdigits, 1)
-		tmpval = *q
-		tmpval.num = zabs(tmpval.num)
-		exp = qilog10(&tmpval)
-		if P > exp && exp >= -P {
-			qprintnum(q, MODE_REAL, (P-1)-exp)
+		digits := cmp.Or(conf.outdigits, 1)
+		if exp := qilog10(q); exp < digits && exp >= -digits {
+			qprintnum(q, MODE_REAL, digits-1-exp)
 		} else {
-			qprintnum(q, MODE_EXP, P-1)
+			qprintnum(q, MODE_EXP, digits-1)
 		}
 	case MODE_HEX:
 		qprintfx(q, 0)
@@ -115,103 +92,80 @@ func qprintnum(q *Number, outmode int, outdigits int) {
 	}
 }
 
-// qprintfr: Print a number in rational representation.
-// Example: 397/37
+// qprintff prints a number in floating point representation.
+func qprintff(q *Number, width, precision int) {
+	z := q.num
+	if precision > 0 {
+		z = zmul(z, ztenpow(precision))
+	}
+	if qisfrac(q) {
+		zquo(z, q.den, &z, conf.outround)
+	}
+	if qisneg(q) && ziszero(z) {
+		mathChr('-')
+	}
+	zprintval(z, precision, width)
+}
+
+// qprintfr prints a number in rational representation, such as 397/37.  The
+// denominator of an integer is printed only if force is set.
 func qprintfr(q *Number, width int, force bool) {
 	zprintval(q.num, 0, width)
 	if force || qisfrac(q) {
-		if conf.fractionSpace {
-			mathChr(' ')
-		}
-		mathChr('/')
-		if conf.fractionSpace {
-			mathChr(' ')
-		}
+		printSlash()
 		zprintval(q.den, 0, width)
 	}
 }
 
-// qprintfd: Print a number as an integer (truncating fractional part).
-// Example: 958421
+// qprintfd prints a number as an integer, rounding a fraction as configured.
 func qprintfd(q *Number, width int) {
-	var z zvalue
+	z := q.num
 	if qisfrac(q) {
 		zquo(q.num, q.den, &z, conf.outround)
-		zprintval(z, 0, width)
-	} else {
-		zprintval(q.num, 0, width)
+	}
+	zprintval(z, 0, width)
+}
+
+func qprintfbase(q *Number, width int, zprint func(zvalue, int)) {
+	zprint(q.num, width)
+	if qisfrac(q) {
+		printSlash()
+		zprint(q.den, 0)
 	}
 }
 
-// fitprint: Print an integer which is guaranteed to fit in the specified number
-// of columns, using embedded '...' characters if numerator and/or
-// denominator is too large.
+func qprintfx(q *Number, width int) { qprintfbase(q, width, zprintx) }
+func qprintfo(q *Number, width int) { qprintfbase(q, width, zprinto) }
+func qprintfb(q *Number, width int) { qprintfbase(q, width, zprintb) }
+
+// fitprint prints the number of digits of a number and then the number
+// itself, fitted into the specified number of columns by replacing the
+// middle of a long numerator or denominator by "...".
 func fitprint(q *Number, width int) {
-	if width < 8 {
-		width = 8
-	}
+	width = max(width, 8)
 	numdigits := zdigits(q.num)
-	n := numdigits
-	k := 0
-	for {
-		k++
-		if !(n != 0) {
-			break
-		}
-		n /= 10
-	}
+	k := len(strconv.Itoa(numdigits)) + 1
 	if qisint(q) {
-		width -= k
-		k = 16 - k
-		if k < 2 {
-			k = 2
-		}
-		mathFmt("(%d)", numdigits)
-		for postDec(&k) > 0 {
-			mathChr(' ')
-		}
-		fitzprint(q.num, numdigits, width)
+		mathFmt("(%d)%s", numdigits, strings.Repeat(" ", max(16-k, 2)))
+		fitzprint(q.num, numdigits, width-k)
 		return
 	}
 	dendigits := zdigits(q.den)
-	mathFmt("(%d/%d)", numdigits, dendigits)
-	digits := numdigits + dendigits
-	n = dendigits
-	for {
-		k++
-		if !(n != 0) {
-			break
-		}
-		n /= 10
-	}
+	k += len(strconv.Itoa(dendigits)) + 1
+	mathFmt("(%d/%d)%s", numdigits, dendigits, strings.Repeat(" ", max(16-k, 2)))
 	width -= k
-	k = 16 - k
-	if k < 2 {
-		k = 2
-	}
-	for postDec(&k) > 0 {
-		mathChr(' ')
-	}
+	digits := numdigits + dendigits
 	if digits <= width {
 		qprintfr(q, 0, false)
 		return
 	}
-	width1 := (width * numdigits) / digits
-	if width1 < 8 {
-		width1 = 8
-	}
+	width1 := max(width*numdigits/digits, 8)
 	width2 := width - width1
 	if width2 < 8 {
 		width2 = 8
 		width1 = width - width2
 	}
 	fitzprint(q.num, numdigits, width1)
-	if conf.fractionSpace {
-		mathChr(' ')
-	}
-	mathChr('/')
-	if conf.fractionSpace {
-		mathChr(' ')
-	}
+	printSlash()
 	fitzprint(q.den, dendigits, width2)
 }

@@ -2,6 +2,7 @@ package calc
 
 import (
 	"bytes"
+	"cmp"
 	"math/bits"
 	"slices"
 )
@@ -138,7 +139,7 @@ func stringdiff(s1, s2 *String) *String {
 		return s1
 	}
 	r := stringcopy(s1)
-	for i := 0; i < min(len(r.sStr), len(s2.sStr)); i++ {
+	for i := range min(len(r.sStr), len(s2.sStr)) {
 		r.sStr[i] &^= s2.sStr[i]
 	}
 	return r
@@ -152,10 +153,12 @@ func stringcomp(s *String) *String {
 	return r
 }
 
-// stringsegment returns characters n1 to n2, reversed if n1 > n2.
+// stringsegment returns characters n1 to n2, reversed if n1 > n2.  As in C
+// calc, where an index is compared with the length as an unsigned value, the
+// result is empty if both indexes are out of range, even on opposite sides.
 func stringsegment(s *String, n1, n2 int) *String {
 	ln := len(s.sStr)
-	if n1 < 0 && n2 < 0 || n1 >= ln && n2 >= ln || ln == 0 {
+	if (n1 < 0 || n1 >= ln) && (n2 < 0 || n2 >= ln) {
 		return makestring("")
 	}
 	n1 = min(max(n1, 0), ln-1)
@@ -188,7 +191,7 @@ func stringshift(s *String, n int) *String {
 			ch = s.sStr[i] << (8 - j)
 		}
 	} else {
-		for i := 0; i < ln-n; i++ {
+		for i := range ln - n {
 			r[i+n] = s.sStr[i]<<j | ch
 			ch = s.sStr[i] >> (8 - j)
 		}
@@ -252,8 +255,8 @@ func stringcontent(s *String) int {
 }
 
 func stringhighbit(s *String) int {
-	for i := len(s.sStr) - 1; i >= 0; i-- {
-		if c := s.sStr[i]; c != 0 {
+	for i, c := range slices.Backward(s.sStr) {
+		if c != 0 {
 			return i<<3 + bits.Len8(c) - 1
 		}
 	}
@@ -275,23 +278,23 @@ func stringcmp(s1, s2 *String) bool { return !bytes.Equal(s1.sStr, s2.sStr) }
 // stringrel compares two strings.
 func stringrel(s1, s2 *String) int { return bytes.Compare(s1.sStr, s2.sStr) }
 
-// stringcaserel compares two strings, ignoring case.  Characters are
-// compared as signed values.
+// foldchar returns the value by which stringcaserel orders a character: that
+// of glibc's tolower for a signed char, where '\xff' is EOF.
+func foldchar(c byte) int {
+	if c == 0xff {
+		return -1
+	}
+	return tolower(int(c))
+}
+
+// stringcaserel compares two strings, ignoring case.
 func stringcaserel(s1, s2 *String) int {
-	for i := 0; i < min(len(s1.sStr), len(s2.sStr)); i++ {
-		a := tolower(int(int8(s1.sStr[i])))
-		b := tolower(int(int8(s2.sStr[i])))
-		if a != b {
-			return tern(a > b, 1, -1)
+	for i := range min(len(s1.sStr), len(s2.sStr)) {
+		if c := cmp.Compare(foldchar(s1.sStr[i]), foldchar(s2.sStr[i])); c != 0 {
+			return c
 		}
 	}
-	switch {
-	case len(s1.sStr) < len(s2.sStr):
-		return -1
-	case len(s1.sStr) > len(s2.sStr):
-		return 1
-	}
-	return 0
+	return cmp.Compare(len(s1.sStr), len(s2.sStr))
 }
 
 // stringbit returns a bit of a string, -1 if the index is out of range.
@@ -356,11 +359,15 @@ func stringrsearch(s1, s2 *String, start, end int, index *zvalue) int {
 	return -1
 }
 
-// String constants, referred to by index from compiled code.
-var stringconsts = []*String{nullstring}
+// String constants, referred to by index from compiled code.  The first one
+// added is preceded by the null string.
+var stringconsts []*String
 
 // addstring returns the index of a string constant, adding it if needed.
 func addstring(str string) int {
+	if len(stringconsts) == 0 {
+		stringconsts = append(stringconsts, nullstring)
+	}
 	for i, s := range stringconsts {
 		if string(s.sStr) == str {
 			return i
@@ -447,7 +454,6 @@ func strprint(s *String) {
 	}
 }
 
-// showstrings lists the string constants.
 // showstrings lists the strings in use.  C calc lists every string object
 // with a reference count; the Go port has no such counts and lists the
 // null string and the string literals instead.
@@ -457,32 +463,29 @@ func showstrings() {
 	printf("    0  %5d        0  \"\"\n", 1)
 	count := 1
 	for i, s := range stringconsts {
-		if len(s.sStr) == 0 {
-			continue
+		if len(s.sStr) != 0 {
+			count++
+			showliteral(i, s)
 		}
-		count++
-		printf("%5d  %5d  %6d  \"", i, 1, len(s.sStr))
-		fitstring(s.sStr, len(s.sStr), 50)
-		printf("\"\n")
 	}
 	printf("\nNumber: %d\n", count)
 }
 
-// showliterals lists the string literals of the program.
+// showliterals lists the string literals of the program, and the null string
+// if there are any.
 func showliterals() {
 	printf("Index  Links  Length  String\n")
 	printf("-----  -----  ------  ------\n")
-	count := 0
 	for i, s := range stringconsts {
-		if i == 0 && len(s.sStr) == 0 {
-			continue
-		}
-		count++
-		printf("%5d  %5d  %6d  \"", i, 1, len(s.sStr))
-		fitstring(s.sStr, len(s.sStr), 50)
-		printf("\"\n")
+		showliteral(i, s)
 	}
-	printf("\nNumber: %d\n", count)
+	printf("\nNumber: %d\n", len(stringconsts))
+}
+
+func showliteral(index int, s *String) {
+	printf("%5d  %5d  %6d  \"", index, 1, len(s.sStr))
+	fitstring(s.sStr, len(s.sStr), 50)
+	printf("\"\n")
 }
 
 // at returns character i of a string, 0 past its end like the NUL of a C

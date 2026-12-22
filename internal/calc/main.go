@@ -2,12 +2,12 @@ package calc
 
 import (
 	"fmt"
-	"golang.org/x/sys/unix"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -16,6 +16,9 @@ const usage = "usage: %s [-c] [-C] [-d] [-e] [-h] [-i] [-m mode]\n" +
 	"\t[-O] [-p] [-q] [-s] [-u] [-v] [--] [calc_cmd ...]\n" +
 	"usage: %s ... -f filename\n" +
 	"1st cscript line: #/path/to/calc ... -s -f\n"
+
+// cmdbuf holds the commands given on the command line.
+var cmdbuf string
 
 // exitCode is the panic value used to leave calc with an exit status.
 type exitCode int
@@ -57,6 +60,7 @@ func Main(args []string) (status int) {
 		}
 		stdout.unbuf = true
 	}
+	signal.Ignore(syscall.SIGPIPE)
 	libcalcCallMeFirst()
 	stdinTty = !stdinClosed && term.IsTerminal(int(os.Stdin.Fd()))
 	if stdinTty || term.IsTerminal(int(os.Stdout.Fd())) {
@@ -81,7 +85,6 @@ func Main(args []string) (status int) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
 	go intint(sig)
-	signal.Ignore(syscall.SIGPIPE)
 	for {
 		if code, done := protect(func() int { return mainLoop(cmds) }); done {
 			return code
@@ -233,8 +236,9 @@ func reopenTty() bool {
 // increasingly coarse points.
 func intint(sig chan os.Signal) {
 	for range sig {
-		if inputwait.Load() {
-			// The line editor reports the interrupt character itself.
+		if inputwait.Load() || systemRunning.Load() {
+			// The line editor reports the interrupt character itself,
+			// and an interrupt during system is for the command only.
 			continue
 		}
 		level := abortlevel.Load() + 1
@@ -258,6 +262,7 @@ func intint(sig chan os.Signal) {
 	}
 }
 
+// die reports a bad command line and leaves calc with an exit status.
 func die(code int, format string, args ...any) {
 	eprintf(format, args...)
 	panic(exitCode(code))
@@ -496,9 +501,6 @@ func parseArgs(argv []string) (string, bool) {
 	argvValue = argv[maxindex:]
 	return s, wantDefhelp
 }
-
-// cmdbuf holds the commands given on the command line.
-var cmdbuf string
 
 // reopenStdin makes f the standard input, on descriptor 0, like freopen(3)
 // on stdin: the stdin File stays the same, so files(0) follows it.

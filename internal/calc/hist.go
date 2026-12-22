@@ -1,7 +1,6 @@
 package calc
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"os"
@@ -19,6 +18,17 @@ const histMax = 1000 // number of lines kept in the history file
 var (
 	histTerminal *term.Terminal
 	histLines    []string
+
+	// histInited tells whether histInit has run, and so whether the
+	// history file was read and is to be written back.
+	histInited bool
+
+	// histCanedit is set while the terminal is in calc's mode.
+	histCanedit bool
+
+	// histPendingInterrupt is set if the interrupt character came after
+	// other input that ttyReader returned.
+	histPendingInterrupt bool
 )
 
 // errInterrupt is returned by ttyReader when the interrupt character is
@@ -50,12 +60,6 @@ func (t ttyReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-var histPendingInterrupt bool
-
-// histInited tells whether histInit has run, and so whether the history
-// file was read and is to be written back.
-var histInited bool
-
 // histInit prepares the line editor and reads the history file.  Like C
 // calc, it keeps the terminal without echo and line buffering for the whole
 // session; interrupts still raise a signal while a calculation runs.
@@ -75,16 +79,13 @@ func histInit() {
 		return
 	}
 	defer func() { _ = f.Close() }()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if sc.Text() != "" {
-			histLines = append(histLines, sc.Text())
+	data, _ := io.ReadAll(f)
+	for line := range strings.Lines(string(data)) {
+		if line = strings.TrimRight(line, "\r\n"); line != "" {
+			histLines = append(histLines, line)
 		}
 	}
 }
-
-// histCanedit is set while the terminal is in calc's mode.
-var histCanedit bool
 
 // histGetline reads a line from the terminal.  It returns the line with its
 // newline, or "" at end of file.

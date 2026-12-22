@@ -2,25 +2,23 @@ package calc
 
 // cArgv prints information about its arguments and returns their count
 // (custom/c_argv.c).
-func cArgv(name string, count int, vals []*Value) Value {
-	for i := 0; i < count; i++ {
+func cArgv(name string, vals []*Value) Value {
+	for i, v := range vals {
 		printf("%sarg[%d]", tern(conf.tabOk, "\t", ""), i)
-		printf("\t%-16s", custType2str(vals[i].vType))
-		if vals[i].vType == V_FILE {
-			var zfilelen zvalue
-			if getsize(vals[i].vFile(), &zfilelen) == 0 {
-				filelen := qalloc()
-				filelen.num = zfilelen
-				qprintfd(filelen, 0)
-			} else {
-				printf("\tsize=unknown")
-			}
-			printf("\tsizeof=%d\n", lsizeof(vals[i]))
-		} else {
-			printf("\tsize=%d\tsizeof=%d\n", elmCount(vals[i]), lsizeof(vals[i]))
+		printf("\t%-16s", custType2str(v.vType))
+		if v.vType != V_FILE {
+			printf("\tsize=%d\tsizeof=%d\n", elmCount(v), lsizeof(v))
+			continue
 		}
+		var filelen zvalue
+		if getsize(v.vFile(), &filelen) == 0 {
+			qprintfd(qzint(filelen), 0)
+		} else {
+			printf("\tsize=unknown")
+		}
+		printf("\tsizeof=%d\n", lsizeof(v))
 	}
-	return numValue(itoq(count))
+	return numValue(itoq(len(vals)))
 }
 
 // custType2str names a value type as the custom functions do.

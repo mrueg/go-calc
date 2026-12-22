@@ -10,7 +10,11 @@ func initlabels() {
 	initstr(&labelnames)
 }
 
+// clearlabel makes a label undefined and unused.
 func clearlabel(lp *Label) { *lp = Label{lOffset: -1, lChain: -1} }
+
+// newlabel returns a label that is neither defined nor used.
+func newlabel() *Label { return &Label{lOffset: -1, lChain: -1} }
 
 // userlabel returns the label with a name chosen by the user, nil if there
 // are too many of them.
@@ -22,7 +26,8 @@ func userlabel(name string) *Label {
 		scanerror(T_NULL, "Too many labels in use")
 		return nil
 	}
-	lp := &Label{lOffset: -1, lChain: -1, lName: addstr(&labelnames, name)}
+	lp := newlabel()
+	lp.lName = addstr(&labelnames, name)
 	labels = append(labels, lp)
 	return lp
 }
@@ -60,10 +65,10 @@ func checklabels() {
 // that already refer to it.  These form a chain.
 func setlabel(lp *Label) {
 	offset := len(curfunc.fOpcodes)
-	for next := lp.lChain; next >= 0; {
-		fix := next
-		next = curfunc.fOpcodes[fix]
+	for fix := lp.lChain; fix >= 0; {
+		next := curfunc.fOpcodes[fix]
 		curfunc.fOpcodes[fix] = offset
+		fix = next
 	}
 	lp.lChain = -1
 	lp.lOffset = offset

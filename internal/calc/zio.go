@@ -180,9 +180,7 @@ func zprintval(z zvalue, decimals, width int) {
 	} else {
 		lead -= decimals + b2i(conf.leadzero)
 	}
-	for ; lead > 0; lead-- {
-		b.WriteByte(' ')
-	}
+	b.WriteString(strings.Repeat(" ", max(lead, 0)))
 	if zisneg(z) {
 		b.WriteByte('-')
 	}
@@ -230,7 +228,7 @@ func str2z(s string) zvalue {
 		}
 	}
 	digits := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if c == '.' {
 			continue

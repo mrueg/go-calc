@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -81,8 +82,8 @@ const (
 	valvOptBad
 )
 
-func pfeOptionalTypeCheck(count int, vals []*Value, idx int, wanted int) int {
-	if idx > count || idx >= len(vals) {
+func pfeOptionalTypeCheck(vals []*Value, idx int, wanted int) int {
+	if idx >= len(vals) {
 		return valvOptOOB
 	}
 	switch vals[idx].vType {
@@ -94,8 +95,8 @@ func pfeOptionalTypeCheck(count int, vals []*Value, idx int, wanted int) int {
 	return valvOptBad
 }
 
-func pfeOptionalRefTypeCheck(count int, vals []*Value, idx int, wanted int) int {
-	if idx > count || idx >= len(vals) {
+func pfeOptionalRefTypeCheck(vals []*Value, idx int, wanted int) int {
+	if idx >= len(vals) {
 		return valvOptOOB
 	}
 	if vals[idx].vType == V_NULL {
@@ -115,20 +116,18 @@ func pfeOptionalRefTypeCheck(count int, vals []*Value, idx int, wanted int) int 
 
 // pfeOptional returns the optional argument at *idx if it has the wanted
 // type, advancing *idx, or dflt.
-func pfeOptional(count int, vals []*Value, idx *int, wanted int, ref bool, dflt *Value) *Value {
+func pfeOptional(vals []*Value, idx *int, wanted int, ref bool, dflt *Value) *Value {
 	var chk int
 	if ref {
-		chk = pfeOptionalRefTypeCheck(count, vals, *idx, wanted)
+		chk = pfeOptionalRefTypeCheck(vals, *idx, wanted)
 	} else {
-		chk = pfeOptionalTypeCheck(count, vals, *idx, wanted)
+		chk = pfeOptionalTypeCheck(vals, *idx, wanted)
 	}
 	switch chk {
-	case valvOptBad:
+	case valvOptBad, valvOptOOB:
 		return dflt
 	case valvOptNull:
 		*idx++
-		return dflt
-	case valvOptOOB:
 		return dflt
 	}
 	v := vals[*idx]
@@ -145,20 +144,17 @@ func pfeAssocSetInt(ap *Assoc, index Value, value int) {
 }
 
 func pfeStrIndex(s string) Value {
-	var v Value
-	v.vType = V_STR
-	v.setStr(makenewstring(s))
-	return v
+	return strValue(makenewstring(s))
 }
 
 // uPfeFork would fork the process.  The Go runtime cannot continue in a
 // forked child, so this is not supported; use pfe instead.
-func uPfeFork(name string, count int, vals []*Value) Value {
+func uPfeFork(name string, vals []*Value) Value {
 	mathError("fork: fork is not supported by this implementation of calc")
 	return Value{}
 }
 
-func uPfePipe(name string, count int, vals []*Value) Value {
+func uPfePipe(name string, vals []*Value) Value {
 	var fds [2]int
 	if err := unix.Pipe(fds[:]); err != nil {
 		pfeError("pipe", 385, "", err)
@@ -166,10 +162,13 @@ func uPfePipe(name string, count int, vals []*Value) Value {
 	ap := assocalloc(2)
 	pfeAssocSetInt(ap, pfeNum(0), fds[0])
 	pfeAssocSetInt(ap, pfeNum(1), fds[1])
-	var result Value
-	result.vType = V_ASSOC
-	result.setAssoc(ap)
-	return result
+	return assocValue(ap)
+}
+
+func assocValue(ap *Assoc) Value {
+	v := Value{vType: V_ASSOC}
+	v.setAssoc(ap)
+	return v
 }
 
 // pfeArgs converts a list of strings to an argument vector.
@@ -199,7 +198,7 @@ func pfeLookPath(file string) (string, error) {
 	return p, nil
 }
 
-func uPfeExecvp(name string, count int, vals []*Value) Value {
+func uPfeExecvp(name string, vals []*Value) Value {
 	const custname = "execvp"
 	pfeTypeRequire(custname, vals, 0, "file", V_STR)
 	path := vals[0].vStr().text()
@@ -214,7 +213,7 @@ func uPfeExecvp(name string, count int, vals []*Value) Value {
 	return pfeNum(errnoOf(err))
 }
 
-func uPfeDup(name string, count int, vals []*Value) Value {
+func uPfeDup(name string, vals []*Value) Value {
 	fd, err := unix.Dup(pfeGetLong("dup", vals, 0, "source"))
 	if err != nil {
 		pfeError("dup", 810, "", err)
@@ -222,7 +221,7 @@ func uPfeDup(name string, count int, vals []*Value) Value {
 	return pfeNum(fd)
 }
 
-func uPfeDup2(name string, count int, vals []*Value) Value {
+func uPfeDup2(name string, vals []*Value) Value {
 	src := pfeGetLong("dup2", vals, 0, "source")
 	dst := pfeGetLong("dup2", vals, 1, "target")
 	if err := unix.Dup2(src, dst); err != nil {
@@ -231,14 +230,14 @@ func uPfeDup2(name string, count int, vals []*Value) Value {
 	return pfeNum(dst)
 }
 
-func uPfeClose(name string, count int, vals []*Value) Value {
+func uPfeClose(name string, vals []*Value) Value {
 	if err := unix.Close(pfeGetLong("close", vals, 0, "fd")); err != nil {
 		pfeError("close", 873, "", err)
 	}
 	return pfeNum(0)
 }
 
-func uPfeWrite(name string, count int, vals []*Value) Value {
+func uPfeWrite(name string, vals []*Value) Value {
 	pfeTypeRequire("write", vals, 1, "string", V_STR)
 	s := vals[1].vStr()
 	n, err := unix.Write(pfeGetLong("write", vals, 0, "fd"), s.sStr)
@@ -248,37 +247,32 @@ func uPfeWrite(name string, count int, vals []*Value) Value {
 	return pfeNum(n)
 }
 
-func uPfeRead(name string, count int, vals []*Value) Value {
+func uPfeRead(name string, vals []*Value) Value {
 	strl := pfeReadStrlDflt
-	if count >= 2 {
+	if len(vals) >= 2 {
 		strl = pfeGetLong("read", vals, 1, "count")
 		if strl < 0 {
 			mathError("read: argument 2 (count) must not be negative")
 		}
 	}
-	buf := make([]byte, strl)
+	buf := make([]byte, min(strl, math.MaxInt32))
 	r, err := unix.Read(pfeGetLong("read", vals, 0, "fd"), buf)
 	if err != nil {
 		pfeError("read", 948, "", err)
 	}
 	if r == 0 {
-		return Value{vType: V_NULL}
+		return Value{}
 	}
-	var result Value
-	result.vType = V_STR
-	result.setStr(makestring(cstr(buf[:r])))
-	return result
+	return strValue(makestring(cstr(buf[:r])))
 }
 
 // pfeFdList reads an optional address of a list of descriptors into fds.
-func pfeFdList(custname string, count int, vals []*Value, idx *int, name string, fds *unix.FdSet, setsize *int) *Value {
-	switch pfeOptionalRefTypeCheck(count, vals, *idx, V_LIST) {
-	case valvOptBad:
+func pfeFdList(custname string, vals []*Value, idx *int, name string, fds *unix.FdSet, setsize *int) *Value {
+	switch pfeOptionalRefTypeCheck(vals, *idx, V_LIST) {
+	case valvOptBad, valvOptOOB:
 		return nil
 	case valvOptNull:
 		*idx++
-		return nil
-	case valvOptOOB:
 		return nil
 	case valvOptRefNull:
 		mathError("%s: argument %d (%s) address of type null is not allowed", custname, *idx, name)
@@ -292,9 +286,7 @@ func pfeFdList(custname string, count int, vals []*Value, idx *int, name string,
 				custType2str(el.eValue.vType))
 		}
 		i := qtoi(el.eValue.vNum())
-		if *setsize < i+1 {
-			*setsize = i + 1
-		}
+		*setsize = max(*setsize, i+1)
 		pfeFdSet(custname, fds, i)
 		s++
 	}
@@ -306,27 +298,22 @@ func pfeFdGet(in *List, fds *unix.FdSet) Value {
 	out := listalloc()
 	for el := in.lFirst; el != nil; el = el.eNext {
 		if fds.IsSet(qtoi(el.eValue.vNum())) {
-			var o Value
-			copyvalue(&el.eValue, &o)
-			insertlistlast(out, &o)
+			insertlistlast(out, &el.eValue)
 		}
 	}
-	var v Value
-	v.vType = V_LIST
-	v.setList(out)
-	return v
+	return listValue(out)
 }
 
-func uPfeSelect(name string, count int, vals []*Value) Value {
+func uPfeSelect(name string, vals []*Value) Value {
 	const custname = "select"
 	v := 0
 	ssz := 0
 	var rds, wts, ers unix.FdSet
-	rdl := pfeFdList(custname, count, vals, &v, "reading", &rds, &ssz)
-	wtl := pfeFdList(custname, count, vals, &v, "writing", &wts, &ssz)
-	erl := pfeFdList(custname, count, vals, &v, "exceptional", &ers, &ssz)
+	rdl := pfeFdList(custname, vals, &v, "reading", &rds, &ssz)
+	wtl := pfeFdList(custname, vals, &v, "writing", &wts, &ssz)
+	erl := pfeFdList(custname, vals, &v, "exceptional", &ers, &ssz)
 	dflt := pfeNum(-1)
-	tn := pfeOptional(count, vals, &v, V_NUM, false, &dflt).vNum()
+	tn := pfeOptional(vals, &v, V_NUM, false, &dflt).vNum()
 	var tp *unix.Timeval
 	switch {
 	case qisneg(tn):
@@ -377,7 +364,7 @@ var pfePollEvents = []struct {
 	{"wrnorm", 0x100},
 }
 
-func uPfePoll(name string, count int, vals []*Value) Value {
+func uPfePoll(name string, vals []*Value) Value {
 	const custname = "poll"
 	const iName = "list of list(fd[, event1[, ...eventN]])"
 	pfeTypeRequire(custname, vals, 0, iName, V_LIST)
@@ -385,7 +372,7 @@ func uPfePoll(name string, count int, vals []*Value) Value {
 	ov := vals[1].vAddr()
 	v := 2
 	dflt := pfeNum(-1)
-	tn := pfeOptional(count, vals, &v, V_NUM, false, &dflt).vNum()
+	tn := pfeOptional(vals, &v, V_NUM, false, &dflt).vNum()
 	if !qisint(tn) {
 		mathError("%s: argument 2 (timeout) must be integer", custname)
 	}
@@ -447,24 +434,22 @@ func uPfePoll(name string, count int, vals []*Value) Value {
 				pfeAssocSetInt(ap, pfeStrIndex(e.name), int(e.bit))
 			}
 		}
-		var o Value
-		o.vType = V_ASSOC
-		o.setAssoc(ap)
+		o := assocValue(ap)
 		insertlistlast(ol, &o)
 	}
 	ov.setList(ol)
 	return pfeNum(r)
 }
 
-func uPfeWait4(name string, count int, vals []*Value) Value {
+func uPfeWait4(name string, vals []*Value) Value {
 	const custname = "wait4"
 	v := 0
-	pidNum := pfeOptional(count, vals, &v, V_NUM, false, nil)
+	pidNum := pfeOptional(vals, &v, V_NUM, false, nil)
 	pfeRefTypeRequire(custname, vals, v, "status", V_ASSOC)
 	sttAssoc := vals[v].vAddr()
 	v++
-	optList := pfeOptional(count, vals, &v, V_LIST, false, nil)
-	usgAssoc := pfeOptional(count, vals, &v, V_ASSOC, true, nil)
+	optList := pfeOptional(vals, &v, V_LIST, false, nil)
+	usgAssoc := pfeOptional(vals, &v, V_ASSOC, true, nil)
 	if pidNum == nil && optList != nil {
 		mathError("%s: argument 1 (pid) being null doesn't support options list", custname)
 	}
@@ -524,7 +509,7 @@ func uPfeWait4(name string, count int, vals []*Value) Value {
 // uPfePfe starts a program with pipes for its standard input, output and
 // error.  The C version forks and then execs; here the child is started
 // with a single fork and exec, which has the same effect.
-func uPfePfe(name string, count int, vals []*Value) Value {
+func uPfePfe(name string, vals []*Value) Value {
 	const custname = "pfe"
 	// The arguments are checked before any pipe is made, so that an
 	// error does not leave pipes open.
@@ -594,7 +579,7 @@ func cloexecPipe(p []int) error {
 	return nil
 }
 
-func uPfePwrite(name string, count int, vals []*Value) Value {
+func uPfePwrite(name string, vals []*Value) Value {
 	const custname = "pwrite"
 	pfeTypeRequire(custname, vals, 1, "string", V_STR)
 	s := vals[1].vStr()
@@ -609,60 +594,68 @@ func uPfePwrite(name string, count int, vals []*Value) Value {
 	return pfeNum(w)
 }
 
-func uPfePread(name string, count int, vals []*Value) Value {
+// pfeStream is one of the two pipes that pread reads.
+type pfeStream struct {
+	name     string
+	fd       int
+	line     int // line of the read error in the C file
+	data     []byte
+	eof      bool
+	closeErr error
+}
+
+// read reads a piece of the stream, or closes it at its end.  Like C calc,
+// which joins C strings, it cuts each piece at the first NUL.
+func (s *pfeStream) read(custname string, buf []byte) {
+	r, err := unix.Read(s.fd, buf)
+	if err != nil {
+		mathError("%s: u_pfe.c: %d: (%s, %d) read: %s", custname, s.line, s.name, len(s.data), strerror(errnoOf(err)))
+	}
+	if r > 0 {
+		s.data = append(s.data, cstr(buf[:r])...)
+		return
+	}
+	s.closeErr = unix.Close(s.fd)
+	s.eof = true
+}
+
+// uPfePread reads the output and error pipes of a program started with pfe
+// until both end, and waits for the program.
+func uPfePread(name string, vals []*Value) Value {
 	const custname = "pread"
 	pid := pfeGetLong(custname, vals, 0, "pid")
-	out := pfeGetLong(custname, vals, 1, "out")
-	errfd := pfeGetLong(custname, vals, 2, "err")
+	out := &pfeStream{name: "out", line: 1728, fd: pfeGetLong(custname, vals, 1, "out")}
+	errs := &pfeStream{name: "err", line: 1747, fd: pfeGetLong(custname, vals, 2, "err")}
+	streams := []*pfeStream{out, errs}
 	var rbs unix.FdSet
-	pfeFdSet(custname, &rbs, out)
-	pfeFdSet(custname, &rbs, errfd)
-	ssz := max(out, errfd, 0)
-	var o, e []byte
-	eoo, eoe := false, false
-	var pco, pce error
+	for _, s := range streams {
+		pfeFdSet(custname, &rbs, s.fd)
+	}
+	setsize := max(out.fd, errs.fd) + 1
 	buf := make([]byte, pfeSizeBuffer)
-	for !eoo || !eoe {
-		rcs := rbs
-		var nvm, nvm2 unix.FdSet
-		if _, err := unix.Select(1+ssz, &rcs, &nvm, &nvm2, nil); err != nil {
+	for !out.eof || !errs.eof {
+		ready := rbs
+		if _, err := unix.Select(setsize, &ready, nil, nil, nil); err != nil {
 			if err == unix.EINTR {
 				continue
 			}
 			pfeError(custname, 1722, "select", err)
 		}
-		if rcs.IsSet(out) {
-			r, err := unix.Read(out, buf)
-			if err != nil {
-				mathError("%s: u_pfe.c: %d: (out, %d) read: %s", custname, 1728, len(cstr(o)), strerror(errnoOf(err)))
+		for _, s := range streams {
+			if !ready.IsSet(s.fd) {
+				continue
 			}
-			if r > 0 {
-				o = append(o, buf[:r]...)
-			} else {
-				pco = unix.Close(out)
-				rbs.Clear(out)
-				eoo = true
-			}
-		}
-		if rcs.IsSet(errfd) {
-			r, err := unix.Read(errfd, buf)
-			if err != nil {
-				mathError("%s: u_pfe.c: %d: (err, %d) read: %s", custname, 1747, len(cstr(e)), strerror(errnoOf(err)))
-			}
-			if r > 0 {
-				e = append(e, buf[:r]...)
-			} else {
-				pce = unix.Close(errfd)
-				rbs.Clear(errfd)
-				eoe = true
+			s.read(custname, buf)
+			if s.eof {
+				rbs.Clear(s.fd)
 			}
 		}
 	}
-	if pco != nil {
-		pfeError(custname, 1766, "(out) close", pco)
+	if out.closeErr != nil {
+		pfeError(custname, 1766, "(out) close", out.closeErr)
 	}
-	if pce != nil {
-		pfeError(custname, 1769, "(err) close", pce)
+	if errs.closeErr != nil {
+		pfeError(custname, 1769, "(err) close", errs.closeErr)
 	}
 	var stt unix.WaitStatus
 	if _, err := unix.Wait4(pid, &stt, 0, nil); err != nil {
@@ -681,27 +674,22 @@ func uPfePread(name string, count int, vals []*Value) Value {
 	list := listalloc()
 	n := pfeNum(status)
 	insertlistlast(list, &n)
-	for _, b := range [][]byte{o, e} {
-		var sv Value
-		sv.vType = V_STR
-		sv.setStr(makestring(cstr(b)))
-		insertlistlast(list, &sv)
+	for _, s := range streams {
+		data := strValue(newBytes(s.data))
+		insertlistlast(list, &data)
 	}
-	var result Value
-	result.vType = V_LIST
-	result.setList(list)
-	return result
+	return listValue(list)
 }
 
-func uVaddGetpid(name string, count int, vals []*Value) Value {
+func uVaddGetpid(name string, vals []*Value) Value {
 	return pfeNum(os.Getpid())
 }
 
-func uVaddGetppid(name string, count int, vals []*Value) Value {
+func uVaddGetppid(name string, vals []*Value) Value {
 	return pfeNum(os.Getppid())
 }
 
-func uVaddGetcwd(name string, count int, vals []*Value) Value {
+func uVaddGetcwd(name string, vals []*Value) Value {
 	dir, err := os.Getwd()
 	if err != nil {
 		pfeError("getcwd", 1862, "", err)
@@ -709,7 +697,7 @@ func uVaddGetcwd(name string, count int, vals []*Value) Value {
 	return pfeStrIndex(dir)
 }
 
-func uVaddInputname(name string, count int, vals []*Value) Value {
+func uVaddInputname(name string, vals []*Value) Value {
 	buf := inputname()
 	if buf == "" {
 		buf = tern(inputisterminal(), "<terminal>", "<anonymous>")
@@ -723,9 +711,13 @@ func posixDirname(p string) string {
 	if p == "" {
 		return "."
 	}
+	root := "/"
+	if strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "///") {
+		root = "//" // glibc keeps exactly two leading slashes
+	}
 	p = strings.TrimRight(p, "/")
 	if p == "" {
-		return "/"
+		return root
 	}
 	i := strings.LastIndexByte(p, '/')
 	if i < 0 {
@@ -733,17 +725,17 @@ func posixDirname(p string) string {
 	}
 	p = strings.TrimRight(p[:i], "/")
 	if p == "" {
-		return "/"
+		return root
 	}
 	return p
 }
 
-func uVaddBasename(name string, count int, vals []*Value) Value {
+func uVaddBasename(name string, vals []*Value) Value {
 	pfeTypeRequire("basename", vals, 0, "path", V_STR)
 	return pfeStrIndex(path.Base(vals[0].vStr().text()))
 }
 
-func uVaddDirname(name string, count int, vals []*Value) Value {
+func uVaddDirname(name string, vals []*Value) Value {
 	pfeTypeRequire("dirname", vals, 0, "path", V_STR)
 	return pfeStrIndex(posixDirname(vals[0].vStr().text()))
 }

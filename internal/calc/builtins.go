@@ -1,5 +1,7 @@
 package calc
 
+import "slices"
+
 // builtin describes a builtin function.
 type builtin struct {
 	name    string
@@ -399,9 +401,9 @@ func showbuiltins() {
 	printf("\n")
 }
 
-// builtinfunc calls a builtin function with the arguments on the stack
-// ending at stck.
-func builtinfunc(index int, argcount int, stck *Value) Value {
+// builtinfunc calls a builtin function with the top argcount values of
+// the stack as arguments.
+func builtinfunc(index, argcount int) Value {
 	if index < 0 || index >= len(builtins) {
 		mathError("Bad built-in function index")
 	}
@@ -413,30 +415,28 @@ func builtinfunc(index int, argcount int, stck *Value) Value {
 		mathError("Too many arguments for builtin function \"%s\"", bp.name)
 	}
 	valargs := make([]*Value, argcount)
-	p := vinc(stck, 1-argcount)
 	for i := range valargs {
-		if p.vType != V_ADDR || bp.flags&FA != 0 {
-			valargs[i] = p
-		} else {
-			valargs[i] = p.vAddr()
+		vp := stk(i + 1 - argcount)
+		if bp.flags&FA == 0 {
+			vp = derefArg(vp)
 		}
-		p = vinc(p, 1)
+		valargs[i] = vp
 	}
-	if bp.valfunc != nil {
-		switch f := bp.valfunc.(type) {
-		case func() Value:
-			return f()
-		case func(*Value) Value:
-			return f(valargs[0])
-		case func(*Value, *Value) Value:
-			return f(valargs[0], valargs[1])
-		case func(*Value, *Value, *Value) Value:
-			return f(valargs[0], valargs[1], valargs[2])
-		case func(*Value, *Value, *Value, *Value) Value:
-			return f(valargs[0], valargs[1], valargs[2], valargs[3])
-		case func(int, []*Value) Value:
-			return f(argcount, valargs)
-		}
+	switch f := bp.valfunc.(type) {
+	case nil: // a function of numbers
+	case func() Value:
+		return f()
+	case func(*Value) Value:
+		return f(valargs[0])
+	case func(*Value, *Value) Value:
+		return f(valargs[0], valargs[1])
+	case func(*Value, *Value, *Value) Value:
+		return f(valargs[0], valargs[1], valargs[2])
+	case func(*Value, *Value, *Value, *Value) Value:
+		return f(valargs[0], valargs[1], valargs[2], valargs[3])
+	case func([]*Value) Value:
+		return f(valargs)
+	default:
 		mathError("Bad builtin function type for \"%s\"", bp.name)
 	}
 	numargs := make([]*Number, argcount, argcount+1)
@@ -446,42 +446,34 @@ func builtinfunc(index int, argcount int, stck *Value) Value {
 		}
 		numargs[i] = vp.vNum()
 	}
-	var result Value
-	result.vType = V_NUM
-	if f, ok := bp.numfunc.(func(int, []*Number) *Number); ok {
-		result.setNum(f(argcount, numargs))
-		return result
-	}
 	if bp.flags&FE != 0 && argcount < bp.maxargs {
 		numargs = append(numargs, conf.epsilon)
 	}
 	switch f := bp.numfunc.(type) {
+	case func([]*Number) *Number:
+		return numValue(f(numargs))
 	case func() *Number:
-		result.setNum(f())
+		return numValue(f())
 	case func(*Number) *Number:
-		result.setNum(f(numargs[0]))
+		return numValue(f(numargs[0]))
 	case func(*Number, *Number) *Number:
-		result.setNum(f(numargs[0], numargs[1]))
+		return numValue(f(numargs[0], numargs[1]))
 	case func(*Number, *Number, *Number) *Number:
-		result.setNum(f(numargs[0], numargs[1], numargs[2]))
+		return numValue(f(numargs[0], numargs[1], numargs[2]))
 	case func(*Number, *Number, *Number, *Number) *Number:
-		result.setNum(f(numargs[0], numargs[1], numargs[2], numargs[3]))
-	default:
-		mathError("Bad builtin function call")
+		return numValue(f(numargs[0], numargs[1], numargs[2], numargs[3]))
 	}
-	return result
+	mathError("Bad builtin function call")
+	return Value{}
 }
 
 // getbuiltinfunc returns the index of a builtin function or -1.
 func getbuiltinfunc(name string) int {
-	for i := range builtins {
-		if builtins[i].name == name {
-			return i
-		}
-	}
-	return -1
+	return slices.IndexFunc(builtins, func(b builtin) bool { return b.name == name })
 }
 
+// builtinname returns the name of a builtin function, or an empty string for
+// a bad index.
 func builtinname(index int) string {
 	if index < 0 || index >= len(builtins) {
 		return ""
@@ -503,6 +495,8 @@ func builtincheck(index int, count int) {
 	}
 }
 
+// builtinopcode returns the opcode that implements a builtin function, or
+// OP_NOP if the function has to be called.
 func builtinopcode(index int) int {
 	if index < 0 || index >= len(builtins) {
 		return OP_NOP

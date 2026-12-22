@@ -46,7 +46,6 @@ func copystod(svp *Value, ssi, num int, dvp *Value, dsi int) int {
 			return E_COPY_10
 		}
 	case V_BLOCK:
-		noreloc = dvp.vSubtype&V_NOREALLOC != 0
 		dblk = dvp.vBlock()
 	case V_STR, V_NUM, V_FILE, V_MAT, V_LIST:
 	default:
@@ -58,12 +57,7 @@ func copystod(svp *Value, ssi, num int, dvp *Value, dsi int) int {
 		case V_BLOCK, V_NBLOCK:
 			return copyblk2blk(sblk, ssi, num, dblk, dsi, noreloc)
 		case V_NUM:
-			var n *Number
-			rt := copyblk2num(sblk, ssi, num, dvp.vNum(), dsi, &n)
-			if rt == 0 && n != nil {
-				dvp.setNum(n)
-			}
-			return rt
+			return copyblk2num(sblk, ssi, num, dvp, dsi)
 		case V_FILE:
 			return copyblk2file(sblk, ssi, num, dvp.vFile(), dsi)
 		case V_MAT:
@@ -137,33 +131,27 @@ func octetCString(o Octet) []byte {
 	return b
 }
 
-// checkRange checks and completes a source range of a container with n
-// elements.  ok is false with an error code in rc, or true with rc 0 if
-// there is something to copy.
-func checkRange(ssi, num, n int, emptyFirst bool) (int, int, bool) {
+// checkRange completes a source range of num elements starting at ssi, or
+// all that follow if num is negative, of a container with n elements.  It
+// returns the number of elements to copy; if that is 0, the second result is
+// what the copy returns: 0 or an error code.
+func checkRange(ssi, num, n int) (int, int) {
 	if ssi > n {
-		return 0, E_COPY_02, false
+		return 0, E_COPY_02
 	}
 	if num < 0 {
 		num = n - ssi
 	}
-	if emptyFirst && num == 0 {
-		return 0, 0, false
+	if num > n-ssi {
+		return 0, E_COPY_05
 	}
-	if ssi+num > n {
-		return 0, E_COPY_05, false
-	}
-	if num == 0 {
-		return 0, 0, false
-	}
-	return num, 0, true
+	return num, 0
 }
 
 // storeValues replaces destination values, keeping their subtypes.
 func storeValues(dst []*Value, src []Value) {
 	for i, vq := range dst {
 		subtype := vq.vSubtype
-		freevalue(vq)
 		*vq = src[i]
 		vq.vSubtype |= subtype
 	}
@@ -196,8 +184,8 @@ func copyValues(src []*Value) []Value {
 }
 
 func copymat2mat(smat *Matrix, ssi, num int, dmat *Matrix, dsi int) int {
-	num, rc, ok := checkRange(ssi, num, smat.mSize, false)
-	if !ok {
+	num, rc := checkRange(ssi, num, smat.mSize)
+	if num == 0 {
 		return rc
 	}
 	dsi = max(dsi, 0)
@@ -209,8 +197,8 @@ func copymat2mat(smat *Matrix, ssi, num int, dmat *Matrix, dsi int) int {
 }
 
 func copyblk2mat(blk *Block, ssi, num int, dmat *Matrix, dsi int) int {
-	num, rc, ok := checkRange(ssi, num, blk.datalen, false)
-	if !ok {
+	num, rc := checkRange(ssi, num, blk.datalen)
+	if num == 0 {
 		return rc
 	}
 	dsi = max(dsi, 0)
@@ -219,64 +207,75 @@ func copyblk2mat(blk *Block, ssi, num int, dmat *Matrix, dsi int) int {
 	}
 	vals := make([]Value, num)
 	for i := range vals {
-		vals[i].vType = V_NUM
-		vals[i].vSubtype = V_NOSUBTYPE
-		vals[i].setNum(itoq(int(blk.data[ssi+i])))
+		vals[i] = numValue(itoq(int(blk.data[ssi+i])))
 	}
 	storeValues(matPtrs(dmat, dsi, num), vals)
 	return 0
 }
 
-// growBlock makes room for newlen octets in a block.
-func growBlock(dblk *Block, newlen int, noreloc bool) int {
-	if newlen >= dblk.maxsize {
-		if noreloc {
-			return E_COPY_17
-		}
-		dblk.resizeData((1 + newlen/dblk.blkchunk) * dblk.blkchunk)
-	}
-	return 0
-}
-
-func copymat2blk(smat *Matrix, ssi, num int, dblk *Block, dsi int, noreloc bool) int {
-	num, rc, ok := checkRange(ssi, num, smat.mSize, true)
-	if !ok {
-		return rc
-	}
+// blkRoom makes room for num octets in a block at dsi, or at its end if dsi
+// is negative.  It returns where they start and 0 or an error code.
+func blkRoom(dblk *Block, dsi, num int, noreloc bool) (int, int) {
 	if dsi < 0 {
 		dsi = dblk.datalen
 	}
 	newlen := dsi + num
 	if newlen <= 0 {
-		return E_COPY_07
+		return 0, E_COPY_07
 	}
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
+	if newlen >= dblk.maxsize {
+		if noreloc {
+			return 0, E_COPY_17
+		}
+		dblk.resizeData((1 + newlen/dblk.blkchunk) * dblk.blkchunk)
+	}
+	return dsi, 0
+}
+
+// blkWrite copies octets to a block at dsi, or to its end if dsi is
+// negative.  It returns 0 or an error code.
+func blkWrite(dblk *Block, dsi int, src []byte, noreloc bool) int {
+	dsi, rc := blkRoom(dblk, dsi, len(src), noreloc)
+	if rc != 0 {
 		return rc
 	}
-	for i := 0; i < num; i++ {
+	copy(dblk.data[dsi:], src)
+	dblk.datalen = max(dblk.datalen, dsi+len(src))
+	return 0
+}
+
+func copymat2blk(smat *Matrix, ssi, num int, dblk *Block, dsi int, noreloc bool) int {
+	num, rc := checkRange(ssi, num, smat.mSize)
+	if num == 0 {
+		return rc
+	}
+	dsi, rc = blkRoom(dblk, dsi, num, noreloc)
+	if rc != 0 {
+		return rc
+	}
+	for i := range num {
 		copy2octet(&smat.mTable[ssi+i], dblk.data[dsi+i:dsi+i+1])
 	}
-	dblk.datalen = max(dblk.datalen, newlen)
+	dblk.datalen = max(dblk.datalen, dsi+num)
 	return 0
 }
 
 func copymat2list(smat *Matrix, ssi, num int, lp *List, dsi int) int {
-	num, rc, ok := checkRange(ssi, num, smat.mSize, true)
-	if !ok {
+	num, rc := checkRange(ssi, num, smat.mSize)
+	if num == 0 {
 		return rc
 	}
 	dsi = max(dsi, 0)
 	if dsi+num > lp.lCount {
 		return E_COPY_07
 	}
-	vals := copyValues(matPtrs(smat, ssi, num))
-	storeValues(listPtrs(lp, dsi, num), vals)
+	storeValues(listPtrs(lp, dsi, num), copyValues(matPtrs(smat, ssi, num)))
 	return 0
 }
 
 func copylist2mat(lp *List, ssi, num int, dmat *Matrix, dsi int) int {
-	num, rc, ok := checkRange(ssi, num, lp.lCount, true)
-	if !ok {
+	num, rc := checkRange(ssi, num, lp.lCount)
+	if num == 0 {
 		return rc
 	}
 	dsi = max(dsi, 0)
@@ -288,16 +287,15 @@ func copylist2mat(lp *List, ssi, num int, dmat *Matrix, dsi int) int {
 }
 
 func copylist2list(slp *List, ssi, num int, dlp *List, dsi int) int {
-	num, rc, ok := checkRange(ssi, num, slp.lCount, true)
-	if !ok {
+	num, rc := checkRange(ssi, num, slp.lCount)
+	if num == 0 {
 		return rc
 	}
 	dsi = max(dsi, 0)
 	if dsi+num > dlp.lCount {
 		return E_COPY_07
 	}
-	vals := copyValues(listPtrs(slp, ssi, num))
-	storeValues(listPtrs(dlp, dsi, num), vals)
+	storeValues(listPtrs(dlp, dsi, num), copyValues(listPtrs(slp, ssi, num)))
 	return 0
 }
 
@@ -315,10 +313,8 @@ func writeToFile(b []byte, id int, dsi int) int {
 		}
 		return 0
 	}
-	if dsi >= 0 {
-		if fp.seek(int64(dsi), 0) != nil {
-			return E_COPYF_2
-		}
+	if dsi >= 0 && fp.seek(int64(dsi), 0) != nil {
+		return E_COPYF_2
 	}
 	if fp.write(b) != nil {
 		return E_COPYF_3
@@ -328,17 +324,9 @@ func writeToFile(b []byte, id int, dsi int) int {
 }
 
 func copyblk2file(sblk *Block, ssi, num int, id int, dsi int) int {
-	if ssi > sblk.datalen {
-		return E_COPY_02
-	}
-	if num < 0 {
-		num = sblk.datalen - ssi
-	}
+	num, rc := checkRange(ssi, num, sblk.datalen)
 	if num == 0 {
-		return 0
-	}
-	if num > sblk.datalen-ssi {
-		return E_COPY_05
+		return rc
 	}
 	return writeToFile(sblk.data[ssi:ssi+num], id, dsi)
 }
@@ -360,31 +348,25 @@ func copyfile2blk(id int, ssi, num int, dblk *Block, dsi int, noreloc bool) int 
 	if st.Size > 1<<31-1 {
 		return E_COPY_05
 	}
-	num, rc, ok := checkRange(ssi, num, int(st.Size), true)
-	if !ok {
+	num, rc := checkRange(ssi, num, int(st.Size))
+	if num == 0 {
 		return rc
 	}
 	if fp.seek(int64(ssi), 0) != nil {
 		return E_COPYF_2
 	}
-	if dsi < 0 {
-		dsi = dblk.datalen
-	}
-	newlen := dsi + num
-	if newlen <= 0 {
-		return E_COPY_07
-	}
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
+	dsi, rc = blkRoom(dblk, dsi, num, noreloc)
+	if rc != 0 {
 		return rc
 	}
-	for i := 0; i < num; i++ {
+	for i := range num {
 		c := fp.getc()
 		if c == EOF {
 			return E_COPYF_4
 		}
 		dblk.data[dsi+i] = byte(c)
 	}
-	dblk.datalen = max(dblk.datalen, newlen)
+	dblk.datalen = max(dblk.datalen, dsi+num)
 	return 0
 }
 
@@ -393,37 +375,19 @@ func copystr2file(str *String, ssi, num int, id int, dsi int) int {
 	if ssi >= ln {
 		return E_COPY_02
 	}
-	if num < 0 {
-		num = ln - ssi
-	}
-	if num <= 0 {
-		return 0
-	}
-	if num > ln-ssi {
-		return E_COPY_05
+	num, rc := checkRange(ssi, num, ln)
+	if num == 0 {
+		return rc
 	}
 	return writeToFile(str.sStr[ssi:ssi+num], id, dsi)
 }
 
 func copyblk2blk(sblk *Block, ssi, num int, dblk *Block, dsi int, noreloc bool) int {
-	num, rc, ok := checkRange(ssi, num, sblk.datalen, true)
-	if !ok {
+	num, rc := checkRange(ssi, num, sblk.datalen)
+	if num == 0 {
 		return rc
 	}
-	if dsi < 0 {
-		dsi = dblk.datalen
-	}
-	newlen := dsi + num
-	if newlen <= 0 {
-		return E_COPY_07
-	}
-	src := slices.Clone(sblk.data[ssi : ssi+num])
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
-		return rc
-	}
-	copy(dblk.data[dsi:], src)
-	dblk.datalen = max(dblk.datalen, newlen)
-	return 0
+	return blkWrite(dblk, dsi, sblk.data[ssi:ssi+num], noreloc)
 }
 
 func copystr2blk(str *String, ssi, num int, dblk *Block, dsi int, noreloc bool) int {
@@ -431,29 +395,12 @@ func copystr2blk(str *String, ssi, num int, dblk *Block, dsi int, noreloc bool) 
 	if ssi >= ln {
 		return E_COPY_02
 	}
-	if num < 0 {
-		num = ln - ssi
-	}
-	if num <= 0 {
-		return 0
-	}
-	if num > ln-ssi {
-		return E_COPY_05
-	}
-	if dsi < 0 {
-		dsi = dblk.datalen
-	}
-	newlen := dsi + num + 1
-	if newlen <= 0 {
-		return E_COPY_07
-	}
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
+	num, rc := checkRange(ssi, num, ln)
+	if num == 0 {
 		return rc
 	}
-	copy(dblk.data[dsi:], str.sStr[ssi:ssi+num])
-	dblk.data[dsi+num] = 0
-	dblk.datalen = max(dblk.datalen, newlen)
-	return 0
+	src := append(slices.Clone(str.sStr[ssi:ssi+num]), 0)
+	return blkWrite(dblk, dsi, src, noreloc)
 }
 
 // copybytes2str overwrites the octets of dstr from dsi on, without changing
@@ -501,66 +448,38 @@ func copyostr2blk(str []byte, ssi, num int, dblk *Block, dsi int, noreloc bool) 
 	if num <= 0 {
 		return 0
 	}
-	if dsi < 0 {
-		dsi = dblk.datalen
-	}
-	newlen := dsi + num
-	if newlen <= 0 {
-		return E_COPY_07
-	}
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
-		return rc
-	}
-	copy(dblk.data[dsi:], src[ssi:ssi+num])
-	dblk.datalen = max(dblk.datalen, newlen)
-	return 0
+	return blkWrite(dblk, dsi, src[ssi:ssi+num], noreloc)
 }
 
 // copynum2blk copies 32-bit words of the numerator of a number to a block,
 // as little-endian octets.
 func copynum2blk(snum *Number, ssi, num int, dblk *Block, dsi int, noreloc bool) int {
-	n := zhalves(snum.num)
-	num, rc, ok := checkRange(ssi, num, n, true)
-	if !ok {
+	num, rc := checkRange(ssi, num, zhalves(snum.num))
+	if num == 0 {
 		return rc
 	}
-	if dsi < 0 {
-		dsi = dblk.datalen
-	}
-	newlen := dsi + num*4
-	if newlen <= 0 {
-		return E_COPY_07
-	}
-	if rc := growBlock(dblk, newlen, noreloc); rc != 0 {
-		return rc
-	}
-	copy(dblk.data[dsi:], zhalfBytes(snum.num)[ssi*4:(ssi+num)*4])
-	dblk.datalen = max(dblk.datalen, newlen)
-	return 0
+	return blkWrite(dblk, dsi, zhalfBytes(snum.num)[ssi*4:(ssi+num)*4], noreloc)
 }
 
 // copyblk2num copies octets of a block into the numerator of a number,
 // starting at 32-bit word dsi.  Like C calc, the result is an integer.
-func copyblk2num(sblk *Block, ssi, num int, dnum *Number, dsi int, res **Number) int {
-	num, rc, ok := checkRange(ssi, num, sblk.datalen, true)
-	if !ok {
+func copyblk2num(sblk *Block, ssi, num int, dvp *Value, dsi int) int {
+	num, rc := checkRange(ssi, num, sblk.datalen)
+	if num == 0 {
 		return rc
 	}
-	n := zhalves(dnum.num)
+	z := dvp.vNum().num
 	if dsi < 0 {
-		dsi = n
+		dsi = zhalves(z)
 	}
 	newlen := dsi + (num+3)/4
 	if newlen <= 0 {
 		return E_COPY_07
 	}
 	b := make([]byte, newlen*4)
-	copy(b, zhalfBytes(dnum.num))
+	copy(b, zhalfBytes(z))
 	copy(b[dsi*4:], sblk.data[ssi:ssi+num])
 	slices.Reverse(b)
-	z := new(big.Int).SetBytes(b)
-	ret := qalloc()
-	ret.num = zsetsign(z, zisneg(dnum.num))
-	*res = ret
+	dvp.setNum(qzint(zsetsign(new(big.Int).SetBytes(b), zisneg(z))))
 	return 0
 }

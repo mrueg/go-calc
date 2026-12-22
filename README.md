@@ -44,8 +44,9 @@ for the language and the builtin functions.
 ## How it was ported
 
 The C sources were translated function by function and then corrected by
-hand, so the Go code keeps the structure and names of the C code (snake case
-names turned into camel case). Arbitrary precision integers use `math/big`
+hand. The functions and constants keep their C names (snake case names turned
+into camel case), so that the two can be compared; the code inside them is
+ordinary Go. Arbitrary precision integers use `math/big`
 in place of calc's own `ZVALUE` arithmetic; the higher layers (rationals,
 complex numbers, transcendental functions, the compiler and the opcode
 interpreter) follow the C code. Memory is managed by the garbage collector
@@ -70,6 +71,9 @@ tag `v*` publishes a release.
 
 ## Differences from C calc
 
+- Numbers are compared exactly: in C calc 2.17.0.2 `1 == 1/(2^64+1)` is true,
+  because an integer and a fraction are compared by the low word of their
+  denominators only.
 - There are no reference counts. `show strings`, `show literals` and
   `show constants` list the strings and constants of the program rather than
   every live object with its count, `show numbers` lists nothing, and the

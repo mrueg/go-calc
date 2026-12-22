@@ -1,140 +1,86 @@
 package calc
 
-// qmod: (q1, q2, rnd) returns zero if q1 is a multiple of q2; it
-// q1 if q2 is zero.  For other q1 and q2, it returns one of
-// the two remainders with absolute value less than abs(q2)
-// when q1 is divided by q2;  which remainder is returned is
-// determined by rnd and the signs and relative sizes of q1 and q2.
-func qmod(q1 *Number, q2 *Number, rnd int) *Number {
-	var tmp zvalue
-	var q *Number
+import "slices"
+
+// qmod returns the remainder of the division of q1 by q2, or q1 if q2 is
+// zero.  For a nonzero remainder, rnd selects one of the two possible values
+// that are smaller than q2 in magnitude.
+func qmod(q1, q2 *Number, rnd int) *Number {
 	if qiszero(q2) {
 		return q1
 	}
 	if qiszero(q1) {
 		return qzero
 	}
+	var rem zvalue
 	if qisint(q1) && qisint(q2) {
-		zmod(q1.num, q2.num, &tmp, rnd)
-		if ziszero(tmp) {
+		zmod(q1.num, q2.num, &rem, rnd)
+		if ziszero(rem) {
 			return qzero
 		}
-		if zisone(tmp) {
+		if zisone(rem) {
 			return qone
 		}
-		q = qalloc()
-		q.num = tmp
-		return q
+		return qzint(rem)
 	}
-	tmp1 := zmul(q1.num, q2.den)
-	tmp2 := zmul(q2.num, q1.den)
-	zmod(tmp1, tmp2, &tmp, rnd)
-	if ziszero(tmp) {
+	zmod(zmul(q1.num, q2.den), zmul(q2.num, q1.den), &rem, rnd)
+	if ziszero(rem) {
 		return qzero
 	}
-	tmp1 = zmul(q1.den, q2.den)
-	q = qalloc()
-	q.num, q.den = zreduce(tmp, tmp1)
-	return q
+	num, den := zreduce(rem, zmul(q1.den, q2.den))
+	return &Number{num, den}
 }
 
-// qquomod: Given two numbers q1, q2, qquomod(q1, q2, quo, mod, rnd) assigns
-// quo(q1, q2, rnd) to quo and mod(q1, q2, rnd) to mod. The quotient
-// quo is always an integer, q1 = q2 * quo + mod, and if q2 is non-zero,
-// abs(mod) < abs(q2). If q2 is zero, quo is assigned the value zero and
-// mod = q1.
-// Which of the two possible quotient-remainder pairs is assigned
-// to quo and mod is determined by the fifth argument rnd.
-// If rnd is zero, the remainder has the sign of q2
-// and the quotient is rounded towards zero.
-//
-// The function returns true or false according as the remainder is
-// nonzero or zero
-//
-// Given:
-//
-//	q1              number to be divided
-//	q2              divisor
-//	quo             quotient
-//	mod             remainder
-//	rnd             rounding-type specifier
-func qquomod(q1 *Number, q2 *Number, quo **Number, mod **Number, rnd int) bool {
-	var qq *Number
-	var qm *Number
-	var tmp1 zvalue
-	var tmp2 zvalue
-	var tmp3 zvalue
-	var tmp4 zvalue
+// qquomod divides q1 by q2, storing an integer quotient and a remainder with
+// q1 = q2 * quo + mod.  If q2 is zero, quo is zero and mod is q1; otherwise
+// abs(mod) < abs(q2), and rnd selects one of the two possible pairs.  It
+// reports whether the remainder is nonzero.
+func qquomod(q1, q2 *Number, quo, mod **Number, rnd int) bool {
+	*quo, *mod = qzero, q1
 	if qiszero(q2) {
-		qq = qzero
-		qm = q1
-	} else if qisint(q1) && qisint(q2) {
-		zdiv(q1.num, q2.num, &tmp1, &tmp2, rnd)
-		if ziszero(tmp1) {
-			qq = qzero
-			qm = q1
-		} else {
-			qq = qalloc()
-			qq.num = tmp1
-			if ziszero(tmp2) {
-				qm = qzero
-			} else {
-				qm = qalloc()
-				qm.num = tmp2
-			}
-		}
-	} else {
-		tmp1 = zmul(q1.num, q2.den)
-		tmp2 = zmul(q2.num, q1.den)
-		zdiv(tmp1, tmp2, &tmp3, &tmp4, rnd)
-		if ziszero(tmp3) {
-			qq = qzero
-			qm = q1
-		} else {
-			qq = qalloc()
-			qq.num = tmp3
-			if ziszero(tmp4) {
-				qm = qzero
-			} else {
-				qm = qalloc()
-				tmp1 = zmul(q1.den, q2.den)
-				qm.num, qm.den = zreduce(tmp4, tmp1)
-			}
-		}
+		return !qiszero(q1)
 	}
-	(*quo) = qq
-	(*mod) = qm
-	return !qiszero(qm)
+	isint := qisint(q1) && qisint(q2)
+	n1, n2 := q1.num, q2.num
+	if !isint {
+		n1, n2 = zmul(q1.num, q2.den), zmul(q2.num, q1.den)
+	}
+	var zq, zr zvalue
+	zdiv(n1, n2, &zq, &zr, rnd)
+	if ziszero(zq) {
+		return !qiszero(q1)
+	}
+	*quo = qzint(zq)
+	switch {
+	case ziszero(zr):
+		*mod = qzero
+		return false
+	case isint:
+		*mod = qzint(zr)
+	default:
+		num, den := zreduce(zr, zmul(q1.den, q2.den))
+		*mod = &Number{num, den}
+	}
+	return true
 }
 
-// qredcin: Convert an integer into REDC format for use in faster modular arithmetic.
-// The number can be negative or out of modulus range.
-//
-// given:
-//
-//	q1              number to convert into REDC format
-//	q2              modulus
-func qredcin(q1 *Number, q2 *Number) *Number {
+// qredcin converts an integer into REDC format for the modulus q2, for use
+// in faster modular arithmetic.  The integer can be negative or larger than
+// the modulus.
+func qredcin(q1, q2 *Number) *Number {
 	if qisfrac(q1) {
 		mathError("Non-integer for qredcin")
 	}
-	rp := qfindredc(q2)
-	r := qalloc()
-	r.num = zredcencode(rp, q1.num)
-	if qiszero(r) {
+	z := zredcencode(qfindredc(q2), q1.num)
+	if ziszero(z) {
 		return qzero
 	}
-	return r
+	return qzint(z)
 }
 
-// qredcout: Convert a REDC format number back into a normal integer.
-// The resulting number is in the range 0 to the modulus - 1.
-//
-// given:
-//
-//	q1              number to convert into REDC format
-//	q2              modulus
-func qredcout(q1 *Number, q2 *Number) *Number {
+// qredcout converts a REDC format number for the modulus q2 back into a
+// normal integer, in the range from 0 to the modulus - 1.
+func qredcout(q1, q2 *Number) *Number {
 	if qisfrac(q1) {
 		mathError("Non-integer argument for rcout")
 	}
@@ -142,23 +88,16 @@ func qredcout(q1 *Number, q2 *Number) *Number {
 	if qiszero(q1) || qisunit(q2) {
 		return qzero
 	}
-	r := qalloc()
-	r.num = zredcdecode(rp, q1.num)
-	if zisunit(r.num) {
-		r = qone
+	z := zredcdecode(rp, q1.num)
+	if zisunit(z) {
+		return qone
 	}
-	return r
+	return qzint(z)
 }
 
-// qredcmul: Multiply two REDC format numbers together producing a REDC format result.
-// This multiplication is done modulo the specified modulus.
-//
-// given:
-//
-//	q1              REDC numbers to be multiplied
-//	q2              REDC numbers to be multiplied
-//	q3              modulus
-func qredcmul(q1 *Number, q2 *Number, q3 *Number) *Number {
+// qredcmul multiplies two REDC format numbers modulo q3, giving a REDC
+// format result.
+func qredcmul(q1, q2, q3 *Number) *Number {
 	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integer argument for rcmul")
 	}
@@ -166,19 +105,12 @@ func qredcmul(q1 *Number, q2 *Number, q3 *Number) *Number {
 	if qiszero(q1) || qiszero(q2) || qisunit(q3) {
 		return qzero
 	}
-	r := qalloc()
-	r.num = zredcmul(rp, q1.num, q2.num)
-	return r
+	return qzint(zredcmul(rp, q1.num, q2.num))
 }
 
-// qredcsquare: Square a REDC format number to produce a REDC format result.
-// This squaring is done modulo the specified modulus.
-//
-// given:
-//
-//	q1              REDC numbers to be squared
-//	q2              modulus
-func qredcsquare(q1 *Number, q2 *Number) *Number {
+// qredcsquare squares a REDC format number modulo q2, giving a REDC format
+// result.
+func qredcsquare(q1, q2 *Number) *Number {
 	if qisfrac(q1) {
 		mathError("Non-integer argument for rcsq")
 	}
@@ -186,31 +118,19 @@ func qredcsquare(q1 *Number, q2 *Number) *Number {
 	if qiszero(q1) || qisunit(q2) {
 		return qzero
 	}
-	r := qalloc()
-	r.num = zredcsquare(rp, q1.num)
-	return r
+	return qzint(zredcsquare(rp, q1.num))
 }
 
-// qredcpower: Raise a REDC format number to the indicated power producing a REDC
-// format result.  This is done modulo the specified modulus.  The
-// power to be raised to is a normal number.
-//
-// given:
-//
-//	q1              REDC number to be raised
-//	q2              power to be raised to
-//	q3              modulus
-func qredcpower(q1 *Number, q2 *Number, q3 *Number) *Number {
-	if qisfrac(q1) || qisfrac(q2) || qisfrac(q2) {
+// qredcpower raises a REDC format number to the power q2, a normal number,
+// modulo q3, giving a REDC format result.
+func qredcpower(q1, q2, q3 *Number) *Number {
+	if qisfrac(q1) || qisfrac(q2) {
 		mathError("Non-integer argument for rcpow")
 	}
 	if qisneg(q2) {
 		mathError("Negative exponent argument for rcpow")
 	}
-	rp := qfindredc(q3)
-	r := qalloc()
-	r.num = zredcpower(rp, q1.num, q2.num)
-	return r
+	return qzint(zredcpower(qfindredc(q3), q1.num, q2.num))
 }
 
 // redcCacheEntry is a cached REDC modulus.
@@ -228,36 +148,26 @@ var (
 // qfindredc returns the REDC information for a modulus, computing and
 // caching it if needed.
 func qfindredc(q *Number) *Redc {
-	for i := range redcCache {
-		rcp := &redcCache[i]
-		if q == rcp.rnum {
-			redcAge++
-			rcp.age = redcAge
-			return rcp.redc
+	i := slices.IndexFunc(redcCache[:], func(e redcCacheEntry) bool { return e.rnum == q })
+	if i < 0 {
+		i = slices.IndexFunc(redcCache[:], func(e redcCacheEntry) bool { return e.age != 0 && !qcmp(q, e.rnum) })
+	}
+	if i < 0 {
+		if qisfrac(q) || qisneg(q) {
+			mathError("REDC modulus must be positive odd integer")
 		}
-	}
-	for i := range redcCache {
-		rcp := &redcCache[i]
-		if rcp.age != 0 && !qcmp(q, rcp.rnum) {
-			redcAge++
-			rcp.age = redcAge
-			return rcp.redc
+		// Replace the entry that has not been used for the longest time.
+		i = 0
+		for j := range redcCache {
+			if redcCache[j].age < redcCache[i].age {
+				i = j
+			}
 		}
+		redcCache[i] = redcCacheEntry{rnum: q, redc: zredcalloc(q.num)}
 	}
-	if qisfrac(q) || qisneg(q) {
-		mathError("REDC modulus must be positive odd integer")
-	}
-	best := &redcCache[0]
-	for i := range redcCache {
-		if redcCache[i].age < best.age {
-			best = &redcCache[i]
-		}
-	}
-	best.redc = zredcalloc(q.num)
-	best.rnum = q
 	redcAge++
-	best.age = redcAge
-	return best.redc
+	redcCache[i].age = redcAge
+	return redcCache[i].redc
 }
 
 func showredcdata() {

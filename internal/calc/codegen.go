@@ -2,18 +2,14 @@ package calc
 
 import (
 	"os"
-	"strings"
+	"slices"
 )
 
-// getcommands: Read all the commands from an input file.
-// These are either declarations, or else are commands to execute now.
-// In general, commands are terminated by newlines or semicolons.
-// Exceptions are function definitions and escaped newlines.
-// Commands are read and executed until the end of file.
-// The toplevel flag indicates whether we are at the top interactive level.
+// getcommands reads commands from the current input and runs them until the
+// end of file.  A command is a definition or something to be executed now, and
+// ends at a newline or a semicolon.  Newlines within functions and escaped
+// newlines do not count.  toplevel tells whether this is the interactive level.
 func getcommands(toplevel bool) {
-	var name string
-	var rdonce bool
 	abortNow = false
 	if !toplevel {
 		enterfilescope()
@@ -29,48 +25,26 @@ func getcommands(toplevel bool) {
 			}
 			return
 		case T_HELP:
-			for i := 1; ; i++ {
-				switch getfilename(&name, nil) {
-				case 1, -1:
-					if i == 1 {
-						givehelp(DEFAULTCALCHELP)
-					}
-				case 0:
-					givehelp(name)
-					continue
-				}
-				break
+			name, _, ok := getfilename(false)
+			if !ok {
+				givehelp(DEFAULTCALCHELP)
+			}
+			for ok {
+				givehelp(name)
+				name, _, ok = getfilename(false)
 			}
 		case T_READ:
 			if !allowRead {
 				scanerror(T_NULL, "read command disallowed by -m mode\n")
 				break
 			}
-			for getfilename(&name, &rdonce) == 0 {
-				openRet := opensearchfile(name, calcpath, CALCEXT, rdonce)
-				if openRet == 0 {
-					getcommands(false)
-					closeinput()
-					continue
-				}
-				if openRet == 1 {
-					continue
-				}
-				if openRet == -2 {
-					scanerror(T_NULL, "Maximum input depth reached")
-					break
-				}
-				scanerror(T_NULL, "Cannot open \"%s\"", name)
-			}
+			readfiles()
 		case T_WRITE:
 			if !allowWrite {
 				scanerror(T_NULL, "write command disallowed by -m mode\n")
 				break
 			}
-			if getfilename(&name, nil) != 0 {
-				break
-			}
-			if writeglobals(name) != 0 {
+			if name, _, ok := getfilename(false); ok && !writeglobals(name) {
 				scanerror(T_NULL, "Error writing \"%s\"\n", name)
 			}
 		case T_CD:
@@ -94,25 +68,35 @@ func getcommands(toplevel bool) {
 	}
 }
 
-// evaluate: Evaluate a line of statements.
-// This is done by treating the current line as a function body,
-// compiling it, and then executing it.  Returns true if the line
-// successfully compiled and executed.  The last expression result
-// is saved in the f_savedvalue element of the current function.
-// The nestflag variable should be false for the outermost evaluation
-// level, and true for all other calls (such as the 'eval' function).
-// The function name begins with an asterisk to indicate specialness.
-//
-// given:
-//
-//	nestflag                true if this is a nested evaluation
+// readfiles runs the files named in the rest of a read command.
+func readfiles() {
+	for {
+		name, once, ok := getfilename(true)
+		if !ok {
+			return
+		}
+		switch opensearchfile(name, calcpath, CALCEXT, once) {
+		case 0:
+			getcommands(false)
+			closeinput()
+		case 1: // read before
+		case -2:
+			scanerror(T_NULL, "Maximum input depth reached")
+			return
+		default:
+			scanerror(T_NULL, "Cannot open \"%s\"", name)
+		}
+	}
+}
+
+// evaluate compiles a line of statements as the body of a function and runs
+// it.  It returns false if there was an error in the line.  The value of the
+// last expression is saved in the function.  nestflag is false for a command
+// and true for an evaluation within another one, as by the eval function.
 func evaluate(nestflag bool) bool {
-	loop := 1
-	var funcname string
+	funcname := "*" // the asterisk marks it as special
 	if nestflag {
 		funcname = "**"
-	} else {
-		funcname = "*"
 	}
 	beginfunc(funcname, nestflag)
 	if gettoken() == T_LEFTBRACE {
@@ -122,11 +106,12 @@ func evaluate(nestflag bool) bool {
 			tokenmode(TM_DEFAULT)
 		}
 		rescantoken()
-		for loop != 0 {
+	line:
+		for {
 			switch gettoken() {
 			case T_SEMICOLON:
 			case T_NEWLINE, T_EOF:
-				loop = 0
+				break line
 			default:
 				rescantoken()
 				getstatement(nil, nil, nil, nil)
@@ -143,34 +128,26 @@ func evaluate(nestflag bool) bool {
 	return true
 }
 
-// ungetfunction: Undefine one or more functions
+// ungetfunction compiles the rest of an undefine statement.
 func ungetfunction() {
-	var name string
-	var typ int
 	for {
 		switch gettoken() {
 		case T_COMMA:
-			continue
 		case T_SYMBOL:
-			name = tokensymbol()
-			typ = getbuiltinfunc(name)
-			if typ >= 0 {
+			name := tokensymbol()
+			if getbuiltinfunc(name) >= 0 {
 				warning("Cannot undefine builtin function \"%s\"", name)
-				continue
+			} else {
+				rmuserfunc(name)
 			}
-			rmuserfunc(name)
-			continue
 		case T_MULT:
 			rmalluserfunc()
-			continue
 		case T_STATIC:
 			if gettoken() != T_SYMBOL {
 				scanerror(T_SEMICOLON, "Non-identifier following \"undefine static\"")
 				return
 			}
-			name = tokensymbol()
-			endscope(name, false)
-			continue
+			endscope(tokensymbol(), false)
 		case T_NEWLINE, T_SEMICOLON, T_EOF:
 			rescantoken()
 			return
@@ -181,20 +158,20 @@ func ungetfunction() {
 	}
 }
 
-// getfunction: Get a function declaration.
-// func = name '(' ” | name [ ',' name] ... ')' simplebody
+// getfunction compiles a function definition:
 //
-//	| name '(' '' | name [ ',' name] ... ')' body.
+//	name '(' [ param [ ',' param ] ... ] ')' simplebody
+//	name '(' [ param [ ',' param ] ... ] ')' body
+//
+// where param is a name that '=' and a default value may follow.
 func getfunction() {
-	var label Label
 	tokenmode(TM_DEFAULT)
 	if gettoken() != T_SYMBOL {
 		scanerror(T_NULL, "Function name was expected")
 		return
 	}
 	name := tokensymbol()
-	typ := getbuiltinfunc(name)
-	if typ >= 0 {
+	if getbuiltinfunc(name) >= 0 {
 		scanerror(T_SEMICOLON, "Using builtin function name")
 		return
 	}
@@ -206,7 +183,7 @@ func getfunction() {
 	}
 	index := 0
 	for {
-		typ = gettoken()
+		typ := gettoken()
 		if typ == T_RIGHTPAREN {
 			break
 		}
@@ -223,12 +200,12 @@ func getfunction() {
 		}
 		typ = gettoken()
 		if typ == T_ASSIGN {
-			clearlabel(&label)
+			label := newlabel()
 			addopone(OP_PARAMADDR, index)
-			addoplabel(OP_JUMPNN, &label)
+			addoplabel(OP_JUMPNN, label)
 			getopassignment()
 			addop(OP_ASSIGNPOP)
-			setlabel(&label)
+			setlabel(label)
 			typ = gettoken()
 		}
 		if typ == T_RIGHTPAREN {
@@ -252,15 +229,17 @@ func getfunction() {
 	exitfuncscope()
 }
 
-// getsimplebody: Get a simple assignment style body for a function declaration.
-// simplebody = '=' assignment '\n'.
+// getsimplebody compiles the body of a function defined by an expression
+// list after an equals sign.  It ends at the end of the line.
 func getsimplebody() {
 	tokenmode(TM_NEWLINES)
 	getexprlist()
 	addop(OP_RETURN)
 }
 
-func getbody(contlabel *Label, breaklabel *Label, nextcaselabel *Label, defaultlabel *Label) {
+// getbody compiles statements up to the right brace that ends them.  The
+// labels are those of getstatement.
+func getbody(contlabel, breaklabel, nextcaselabel, defaultlabel *Label) {
 	oldmode := tokenmode(TM_DEFAULT)
 	for {
 		switch gettoken() {
@@ -277,34 +256,32 @@ func getbody(contlabel *Label, breaklabel *Label, nextcaselabel *Label, defaultl
 	}
 }
 
-// getdeclarations: Get a line of possible local, global, or static variable declarations.
-// declarations = { LOCAL | GLOBAL | STATIC } onedeclaration
-//
-//	[ ',' onedeclaration ] ... ';'.
-func getdeclarations(symtype int) int {
-	res := 0
+// getdeclarations compiles the rest of a declaration of local, global or
+// static variables.  It reports whether that takes any code, to set the
+// variables.
+func getdeclarations(symtype int) bool {
+	res := false
 	for {
 		switch gettoken() {
 		case T_COMMA:
-			continue
 		case T_NEWLINE, T_SEMICOLON, T_RIGHTBRACE, T_EOF:
 			rescantoken()
 			return res
 		case T_SYMBOL:
 			addopone(OP_DEBUG, linenumber())
 			rescantoken()
-			if getsimpledeclaration(symtype) != 0 {
-				res = 1
+			if getsimpledeclaration(symtype) {
+				res = true
 			}
 		case T_MAT:
 			addopone(OP_DEBUG, linenumber())
 			getmatdeclaration(symtype)
-			res = 1
+			res = true
 		case T_OBJ:
 			addopone(OP_DEBUG, linenumber())
 			getobjdeclaration(symtype)
 			addop(OP_POP)
-			res = 1
+			res = true
 		default:
 			scanerror(T_SEMICOLON, "Bad syntax in declaration statement")
 			return res
@@ -312,25 +289,24 @@ func getdeclarations(symtype int) int {
 	}
 }
 
-// getsimpledeclaration: Get declaration of a sequence of simple identifiers, as in
+// getsimpledeclaration compiles the declaration of a sequence of variables,
+// as in
 //
 //	global a, b = 1, c d = 2, d;
 //
-// Subsequences end with "," or at end of line; spaces indicate
-// repeated assignment, e.g. "c d = 2" has the effect of "c = 2, d = 2".
-func getsimpledeclaration(symtype int) int {
-	res := 0
+// Names separated by spaces are set to the same value: "c d = 2" has the
+// effect of "c = 2, d = 2".  It reports whether any variable is set.
+func getsimpledeclaration(symtype int) bool {
+	res := false
 	for {
 		switch gettoken() {
 		case T_SYMBOL:
 			rescantoken()
-			if getonevariable(symtype) != 0 {
-				res = 1
+			if getonevariable(symtype) {
+				res = true
 				addop(OP_POP)
 			}
-			continue
 		case T_COMMA:
-			continue
 		default:
 			rescantoken()
 			return res
@@ -338,20 +314,18 @@ func getsimpledeclaration(symtype int) int {
 	}
 }
 
-// getonevariable: Get one variable in a sequence of simple identifiers.
-// Returns 1 if the subsequence in which the variable occurs ends with
-// an assignment, e.g. for the variables b, c, d, in
+// getonevariable compiles the declaration of the variables up to the next
+// comma.  It reports whether they are set, as b, c and d are in
 //
 //	static a, b = 1, c d = 2, d;
-func getonevariable(symtype int) int {
-	var name string
-	res := 0
+func getonevariable(symtype int) bool {
+	defer nest()()
 	switch gettoken() {
 	case T_SYMBOL:
-		name = addliteral(tokensymbol())
-		res = getonevariable(symtype)
+		name := addliteral(tokensymbol())
+		res := getonevariable(symtype)
 		definesymbol(name, symtype)
-		if res != 0 {
+		if res {
 			usesymbol(name, 0)
 			addop(OP_ASSIGNBACK)
 		}
@@ -359,59 +333,49 @@ func getonevariable(symtype int) int {
 	case T_ASSIGN:
 		getopassignment()
 		rescantoken()
-		return 1
+		return true
 	default:
 		rescantoken()
-		return 0
+		return false
 	}
 }
 
-// getstatement: Get a statement.
-// statement = IF condition statement [ELSE statement]
+// getstatement compiles a statement, which is one of
 //
-//	| FOR '(' [assignment] ';' [assignment] ';' [assignment] ')' statement
-//	| WHILE condition statement
-//	| DO statement WHILE condition ';'
-//	| SWITCH condition '{' [caseclause] ... '}'
-//	| CONTINUE ';'
-//	| BREAK ';'
-//	| RETURN assignment ';'
-//	| GOTO label ';'
-//	| PRINT assignment [, assignment ] ... ';'
-//	| QUIT [ string ] ';'
-//	| ABORT [ string ] ';'
-//	| SHOW item ';'
-//	| body
-//	| assignment ';'
-//	| label ':' statement
-//	| ';'.
+//	IF condition statement [ ELSE statement ]
+//	FOR '(' [ exprlist ] ';' [ exprlist ] ';' [ exprlist ] ')' statement
+//	WHILE condition statement
+//	DO statement WHILE condition ';'
+//	SWITCH condition '{' [ caseclause ] ... '}'
+//	CONTINUE ';'
+//	BREAK ';'
+//	RETURN [ exprlist ] ';'
+//	GOTO label ';'
+//	PRINT assignment [ ',' assignment ] ... ';'
+//	QUIT [ string ] ';'
+//	ABORT [ string ] ';'
+//	SHOW item ';'
+//	body
+//	exprlist ';'
+//	label ':' statement
+//	';'
 //
-// given:
-//
-//	contlabel               label for continue statement
-//	breaklabel              label for break statement
-//	nextcaselabel           label for next case statement
-//	defaultlabel            label for default case
-func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, defaultlabel *Label) {
-	var label Label
-	var label1 Label
-	var label2 Label
-	var label3 Label
-	var label4 Label
-	var typ int
-	var printeol bool
-	var oldmode int
+// contlabel and breaklabel are where continue and break statements jump to,
+// and nextcaselabel and defaultlabel are for the clauses of a switch
+// statement.  They are nil where such a statement or clause is not allowed.
+func getstatement(contlabel, breaklabel, nextcaselabel, defaultlabel *Label) {
+	defer nest()()
 	addopone(OP_DEBUG, linenumber())
-	switch gettoken() {
+	switch tok := gettoken(); tok {
 	case T_NEWLINE, T_SEMICOLON:
 		return
 	case T_GLOBAL:
 		getdeclarations(SYM_GLOBAL)
 	case T_STATIC:
-		clearlabel(&label)
-		addoplabel(OP_INITSTATIC, &label)
-		if getdeclarations(SYM_STATIC) != 0 {
-			setlabel(&label)
+		label := newlabel()
+		addoplabel(OP_INITSTATIC, label)
+		if getdeclarations(SYM_STATIC) {
+			setlabel(label)
 		} else {
 			curfunc.fOpcodes = curfunc.fOpcodes[:len(curfunc.fOpcodes)-2]
 		}
@@ -422,226 +386,48 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 	case T_RIGHTBRACE:
 		scanerror(T_NULL, "Extraneous right brace")
 		return
-	case T_CONTINUE:
-		if contlabel == nil {
-			scanerror(T_SEMICOLON, "CONTINUE not within FOR, WHILE, or DO")
+	case T_CONTINUE, T_BREAK, T_GOTO:
+		if !getjump(tok, OP_JUMP, contlabel, breaklabel) {
 			return
 		}
-		addoplabel(OP_JUMP, contlabel)
-	case T_BREAK:
-		if breaklabel == nil {
-			scanerror(T_SEMICOLON, "BREAK not within FOR, WHILE, or DO")
-			return
-		}
-		addoplabel(OP_JUMP, breaklabel)
-	case T_GOTO:
-		if gettoken() != T_SYMBOL {
-			scanerror(T_SEMICOLON, "Missing label in goto")
-			return
-		}
-		addop(OP_JUMP)
-		addlabel(tokensymbol())
 	case T_RETURN:
 		switch gettoken() {
 		case T_NEWLINE, T_SEMICOLON:
 			addop(OP_UNDEF)
 			addop(OP_RETURN)
 			return
-		default:
-			rescantoken()
-			getexprlist()
-			if curfunc.fName[0] == '*' {
-				addop(OP_SAVE)
-			}
-			addop(OP_RETURN)
 		}
+		rescantoken()
+		getexprlist()
+		if curfunc.fName[0] == '*' {
+			addop(OP_SAVE)
+		}
+		addop(OP_RETURN)
 	case T_LEFTBRACE:
 		getbody(contlabel, breaklabel, nextcaselabel, defaultlabel)
 		return
 	case T_IF:
-		clearlabel(&label1)
-		clearlabel(&label2)
-		getcondition()
-		switch gettoken() {
-		case T_CONTINUE:
-			if contlabel == nil {
-				scanerror(T_SEMICOLON, "CONTINUE not within FOR, WHILE, or DO")
-				return
-			}
-			addoplabel(OP_JUMPNZ, contlabel)
-		case T_BREAK:
-			if breaklabel == nil {
-				scanerror(T_SEMICOLON, "BREAK not within FOR, WHILE, or DO")
-				return
-			}
-			addoplabel(OP_JUMPNZ, breaklabel)
-		case T_GOTO:
-			if gettoken() != T_SYMBOL {
-				scanerror(T_SEMICOLON, "Missing label in goto")
-				return
-			}
-			addop(OP_JUMPNZ)
-			addlabel(tokensymbol())
-		default:
-			addoplabel(OP_JUMPZ, &label1)
-			rescantoken()
-			getstatement(contlabel, breaklabel, nil, nil)
-			if gettoken() != T_ELSE {
-				setlabel(&label1)
-				rescantoken()
-				return
-			}
-			addoplabel(OP_JUMP, &label2)
-			setlabel(&label1)
-			getstatement(contlabel, breaklabel, nil, nil)
-			setlabel(&label2)
-			return
-		}
-		if gettoken() != T_SEMICOLON {
-			rescantoken()
-		}
-		if gettoken() != T_ELSE {
-			rescantoken()
-			return
-		}
-		getstatement(contlabel, breaklabel, nil, nil)
+		getif(contlabel, breaklabel)
 		return
 	case T_FOR:
-		oldmode = tokenmode(TM_DEFAULT)
-		clearlabel(&label1)
-		clearlabel(&label2)
-		clearlabel(&label3)
-		clearlabel(&label4)
-		contlabel = nil
-		breaklabel = &label4
-		if gettoken() != T_LEFTPAREN {
-			tokenmode(oldmode)
-			scanerror(T_SEMICOLON, "Left parenthesis expected")
-			return
-		}
-		if gettoken() != T_SEMICOLON {
-			rescantoken()
-			getexprlist()
-			addop(OP_POP)
-			if gettoken() != T_SEMICOLON {
-				tokenmode(oldmode)
-				scanerror(T_SEMICOLON, "Missing semicolon")
-				return
-			}
-		}
-		if gettoken() != T_SEMICOLON {
-			setlabel(&label1)
-			contlabel = &label1
-			rescantoken()
-			getexprlist()
-			addoplabel(OP_JUMPNZ, &label3)
-			addoplabel(OP_JUMP, breaklabel)
-			if gettoken() != T_SEMICOLON {
-				tokenmode(oldmode)
-				scanerror(T_SEMICOLON, "Missing semicolon")
-				return
-			}
-		}
-		if gettoken() != T_RIGHTPAREN {
-			if label1.lOffset < 0 {
-				addoplabel(OP_JUMP, &label3)
-			}
-			setlabel(&label2)
-			contlabel = &label2
-			rescantoken()
-			getexprlist()
-			addop(OP_POP)
-			if label1.lOffset >= 0 {
-				addoplabel(OP_JUMP, &label1)
-			}
-			if gettoken() != T_RIGHTPAREN {
-				tokenmode(oldmode)
-				scanerror(T_SEMICOLON, "Right parenthesis expected")
-				return
-			}
-		}
-		setlabel(&label3)
-		if contlabel == nil {
-			contlabel = &label3
-		}
-		tokenmode(oldmode)
-		getstatement(contlabel, breaklabel, nil, nil)
-		addoplabel(OP_JUMP, contlabel)
-		setlabel(breaklabel)
+		getfor()
 		return
 	case T_WHILE:
-		oldmode = tokenmode(TM_DEFAULT)
-		contlabel = &label1
-		clearlabel(contlabel)
-		setlabel(contlabel)
-		getcondition()
-		tokenmode(oldmode)
-		if gettoken() != T_SEMICOLON {
-			breaklabel = &label2
-			clearlabel(breaklabel)
-			addoplabel(OP_JUMPZ, breaklabel)
-			rescantoken()
-			getstatement(contlabel, breaklabel, nil, nil)
-			addoplabel(OP_JUMP, contlabel)
-			setlabel(breaklabel)
-		} else {
-			addoplabel(OP_JUMPNZ, contlabel)
-		}
+		getwhile()
 		return
 	case T_DO:
-		oldmode = tokenmode(TM_DEFAULT)
-		contlabel = &label1
-		breaklabel = &label2
-		clearlabel(contlabel)
-		clearlabel(breaklabel)
-		clearlabel(&label3)
-		setlabel(&label3)
-		getstatement(contlabel, breaklabel, nil, nil)
-		if gettoken() != T_WHILE {
-			tokenmode(oldmode)
-			scanerror(T_SEMICOLON, "WHILE keyword expected for DO statement")
-			return
-		}
-		setlabel(contlabel)
-		getcondition()
-		addoplabel(OP_JUMPNZ, &label3)
-		setlabel(breaklabel)
-		tokenmode(oldmode)
+		getdo()
 		return
 	case T_SWITCH:
-		oldmode = tokenmode(TM_DEFAULT)
-		breaklabel = &label1
-		nextcaselabel = &label2
-		defaultlabel = &label3
-		clearlabel(breaklabel)
-		clearlabel(nextcaselabel)
-		clearlabel(defaultlabel)
-		getcondition()
-		if gettoken() != T_LEFTBRACE {
-			tokenmode(oldmode)
-			scanerror(T_SEMICOLON, "Missing left brace for switch statement")
-			return
-		}
-		addoplabel(OP_JUMP, nextcaselabel)
-		rescantoken()
-		getstatement(contlabel, breaklabel, nextcaselabel, defaultlabel)
-		addoplabel(OP_JUMP, breaklabel)
-		setlabel(nextcaselabel)
-		if defaultlabel.lOffset > 0 {
-			addoplabel(OP_JUMP, defaultlabel)
-		} else {
-			addop(OP_POP)
-		}
-		setlabel(breaklabel)
-		tokenmode(oldmode)
+		getswitch(contlabel)
 		return
 	case T_CASE:
 		if nextcaselabel == nil {
 			scanerror(T_SEMICOLON, "CASE not within SWITCH statement")
 			return
 		}
-		clearlabel(&label1)
-		addoplabel(OP_JUMP, &label1)
+		label := newlabel()
+		addoplabel(OP_JUMP, label)
 		setlabel(nextcaselabel)
 		clearlabel(nextcaselabel)
 		getexprlist()
@@ -650,7 +436,7 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 			return
 		}
 		addoplabel(OP_CASEJUMP, nextcaselabel)
-		setlabel(&label1)
+		setlabel(label)
 		getstatement(contlabel, breaklabel, nextcaselabel, defaultlabel)
 		return
 	case T_DEFAULT:
@@ -666,11 +452,11 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 			scanerror(T_SEMICOLON, "Multiple DEFAULT clauses in SWITCH")
 			return
 		}
-		clearlabel(&label1)
-		addoplabel(OP_JUMP, &label1)
+		label := newlabel()
+		addoplabel(OP_JUMP, label)
 		setlabel(defaultlabel)
 		addop(OP_POP)
-		setlabel(&label1)
+		setlabel(label)
 		getstatement(contlabel, breaklabel, nextcaselabel, defaultlabel)
 		return
 	case T_ELSE:
@@ -679,70 +465,33 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 	case T_SHOW:
 		getshowstatement()
 	case T_PRINT:
-		printeol = true
-		for {
-			switch gettoken() {
-			case T_RIGHTPAREN, T_RIGHTBRACKET, T_RIGHTBRACE, T_NEWLINE, T_ELSE, T_EOF:
-				rescantoken()
-				fallthrough
-			case T_SEMICOLON:
-				if printeol {
-					addop(OP_PRINTEOL)
-				}
-				return
-			case T_COMMA:
-				addop(OP_PRINTSPACE)
-				fallthrough
-			case T_COLON:
-				printeol = false
-			case T_STRING:
-				printeol = true
-				addopone(OP_PRINTSTRING, tokenstring())
-			default:
-				printeol = true
-				rescantoken()
-				getopassignment()
-				addopone(OP_PRINT, PRINT_NORMAL)
-			}
-		}
+		getprint()
+		return
 	case T_QUIT:
-		switch gettoken() {
-		case T_STRING:
-			addopone(OP_QUIT, tokenstring())
-		default:
-			addopone(OP_QUIT, -1)
-			rescantoken()
-		}
+		getquit(OP_QUIT)
 	case T_ABORT:
-		switch gettoken() {
-		case T_STRING:
-			addopone(OP_ABORT, tokenstring())
-		default:
-			addopone(OP_ABORT, -1)
-			rescantoken()
-		}
+		getquit(OP_ABORT)
 	case T_SYMBOL:
 		if nextchar() == ':' {
 			definelabel(tokensymbol())
-			if gettoken() == T_RIGHTBRACE {
-				rescantoken()
-				return
-			}
+			tok := gettoken()
 			rescantoken()
-			getstatement(contlabel, breaklabel, nil, nil)
+			if tok != T_RIGHTBRACE {
+				getstatement(contlabel, breaklabel, nil, nil)
+			}
 			return
 		}
 		reread()
 		fallthrough
 	default:
 		rescantoken()
-		typ = getexprlist()
+		typ := getexprlist()
 		if contlabel != nil || breaklabel != nil || curfunc.fName[0] != '*' {
 			addop(OP_POP)
 			break
 		}
 		addop(OP_SAVE)
-		if isassign(typ) || len(curfunc.fName) > 1 {
+		if isassign(typ) || curfunc.fName != "*" {
 			addop(OP_POP)
 			break
 		}
@@ -758,7 +507,6 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 		case T_NUMBER, T_IMAGINARY:
 			addopone(OP_NUMBER, tokennumber())
 			scanerror(T_NULL, "Unexpected number")
-			continue
 		default:
 			scanerror(T_NULL, "Semicolon expected")
 			return
@@ -766,17 +514,235 @@ func getstatement(contlabel *Label, breaklabel *Label, nextcaselabel *Label, def
 	}
 }
 
-// getobjdeclaration: Read in an object declaration.
-// This is of the following form:
+// getjump compiles a continue, break or goto statement, whose keyword is tok,
+// as a jump with the opcode op.  It returns false if there was an error.
+func getjump(tok, op int, contlabel, breaklabel *Label) bool {
+	switch tok {
+	case T_CONTINUE:
+		if contlabel == nil {
+			scanerror(T_SEMICOLON, "CONTINUE not within FOR, WHILE, or DO")
+			return false
+		}
+		addoplabel(op, contlabel)
+	case T_BREAK:
+		if breaklabel == nil {
+			scanerror(T_SEMICOLON, "BREAK not within FOR, WHILE, or DO")
+			return false
+		}
+		addoplabel(op, breaklabel)
+	case T_GOTO:
+		if gettoken() != T_SYMBOL {
+			scanerror(T_SEMICOLON, "Missing label in goto")
+			return false
+		}
+		addop(op)
+		addlabel(tokensymbol())
+	}
+	return true
+}
+
+// getif compiles the rest of an if statement.
+func getif(contlabel, breaklabel *Label) {
+	getcondition()
+	switch tok := gettoken(); tok {
+	case T_CONTINUE, T_BREAK, T_GOTO:
+		if !getjump(tok, OP_JUMPNZ, contlabel, breaklabel) {
+			return
+		}
+		if gettoken() != T_SEMICOLON {
+			rescantoken()
+		}
+		if gettoken() != T_ELSE {
+			rescantoken()
+			return
+		}
+		getstatement(contlabel, breaklabel, nil, nil)
+	default:
+		elselabel, endlabel := newlabel(), newlabel()
+		addoplabel(OP_JUMPZ, elselabel)
+		rescantoken()
+		getstatement(contlabel, breaklabel, nil, nil)
+		if gettoken() != T_ELSE {
+			setlabel(elselabel)
+			rescantoken()
+			return
+		}
+		addoplabel(OP_JUMP, endlabel)
+		setlabel(elselabel)
+		getstatement(contlabel, breaklabel, nil, nil)
+		setlabel(endlabel)
+	}
+}
+
+// getfor compiles the rest of a for statement.
+func getfor() {
+	oldmode := tokenmode(TM_DEFAULT)
+	fail := func(msg string) {
+		tokenmode(oldmode)
+		scanerror(T_SEMICOLON, "%s", msg)
+	}
+	var contlabel *Label
+	condlabel, nextlabel, bodylabel, breaklabel := newlabel(), newlabel(), newlabel(), newlabel()
+	if gettoken() != T_LEFTPAREN {
+		fail("Left parenthesis expected")
+		return
+	}
+	if gettoken() != T_SEMICOLON {
+		rescantoken()
+		getexprlist()
+		addop(OP_POP)
+		if gettoken() != T_SEMICOLON {
+			fail("Missing semicolon")
+			return
+		}
+	}
+	if gettoken() != T_SEMICOLON {
+		setlabel(condlabel)
+		contlabel = condlabel
+		rescantoken()
+		getexprlist()
+		addoplabel(OP_JUMPNZ, bodylabel)
+		addoplabel(OP_JUMP, breaklabel)
+		if gettoken() != T_SEMICOLON {
+			fail("Missing semicolon")
+			return
+		}
+	}
+	if gettoken() != T_RIGHTPAREN {
+		if contlabel == nil {
+			addoplabel(OP_JUMP, bodylabel)
+		}
+		setlabel(nextlabel)
+		rescantoken()
+		getexprlist()
+		addop(OP_POP)
+		if contlabel != nil {
+			addoplabel(OP_JUMP, condlabel)
+		}
+		contlabel = nextlabel
+		if gettoken() != T_RIGHTPAREN {
+			fail("Right parenthesis expected")
+			return
+		}
+	}
+	setlabel(bodylabel)
+	if contlabel == nil {
+		contlabel = bodylabel
+	}
+	tokenmode(oldmode)
+	getstatement(contlabel, breaklabel, nil, nil)
+	addoplabel(OP_JUMP, contlabel)
+	setlabel(breaklabel)
+}
+
+// getwhile compiles the rest of a while statement.
+func getwhile() {
+	oldmode := tokenmode(TM_DEFAULT)
+	contlabel := newlabel()
+	setlabel(contlabel)
+	getcondition()
+	tokenmode(oldmode)
+	if gettoken() == T_SEMICOLON {
+		addoplabel(OP_JUMPNZ, contlabel)
+		return
+	}
+	breaklabel := newlabel()
+	addoplabel(OP_JUMPZ, breaklabel)
+	rescantoken()
+	getstatement(contlabel, breaklabel, nil, nil)
+	addoplabel(OP_JUMP, contlabel)
+	setlabel(breaklabel)
+}
+
+// getdo compiles the rest of a do statement.
+func getdo() {
+	oldmode := tokenmode(TM_DEFAULT)
+	contlabel, breaklabel, bodylabel := newlabel(), newlabel(), newlabel()
+	setlabel(bodylabel)
+	getstatement(contlabel, breaklabel, nil, nil)
+	if gettoken() != T_WHILE {
+		tokenmode(oldmode)
+		scanerror(T_SEMICOLON, "WHILE keyword expected for DO statement")
+		return
+	}
+	setlabel(contlabel)
+	getcondition()
+	addoplabel(OP_JUMPNZ, bodylabel)
+	setlabel(breaklabel)
+	tokenmode(oldmode)
+}
+
+// getswitch compiles the rest of a switch statement.
+func getswitch(contlabel *Label) {
+	oldmode := tokenmode(TM_DEFAULT)
+	breaklabel, nextcaselabel, defaultlabel := newlabel(), newlabel(), newlabel()
+	getcondition()
+	if gettoken() != T_LEFTBRACE {
+		tokenmode(oldmode)
+		scanerror(T_SEMICOLON, "Missing left brace for switch statement")
+		return
+	}
+	addoplabel(OP_JUMP, nextcaselabel)
+	rescantoken()
+	getstatement(contlabel, breaklabel, nextcaselabel, defaultlabel)
+	addoplabel(OP_JUMP, breaklabel)
+	setlabel(nextcaselabel)
+	if defaultlabel.lOffset > 0 {
+		addoplabel(OP_JUMP, defaultlabel)
+	} else {
+		addop(OP_POP)
+	}
+	setlabel(breaklabel)
+	tokenmode(oldmode)
+}
+
+// getprint compiles the rest of a print statement.
+func getprint() {
+	printeol := true
+	for {
+		switch gettoken() {
+		case T_RIGHTPAREN, T_RIGHTBRACKET, T_RIGHTBRACE, T_NEWLINE, T_ELSE, T_EOF:
+			rescantoken()
+			fallthrough
+		case T_SEMICOLON:
+			if printeol {
+				addop(OP_PRINTEOL)
+			}
+			return
+		case T_COMMA:
+			addop(OP_PRINTSPACE)
+			printeol = false
+		case T_COLON:
+			printeol = false
+		case T_STRING:
+			printeol = true
+			addopone(OP_PRINTSTRING, tokenstring())
+		default:
+			printeol = true
+			rescantoken()
+			getopassignment()
+			addopone(OP_PRINT, PRINT_NORMAL)
+		}
+	}
+}
+
+// getquit compiles the rest of a quit or abort statement with the opcode op.
+func getquit(op int) {
+	if gettoken() == T_STRING {
+		addopone(op, tokenstring())
+		return
+	}
+	addopone(op, -1)
+	rescantoken()
+}
+
+// getobjdeclaration compiles the rest of an object declaration:
 //
-//	OBJ type [ '{' id [ ',' id ] ... '}' ]  [ objlist ].
+//	OBJ type [ '{' id [ ',' id ] ... '}' ] [ objlist ]
 //
-// The OBJ keyword has already been read.  Symtype is SYM_UNDEFINED if this
-// is an OBJ statement, otherwise this is part of a declaration which will
-// define new symbols with the specified type.
+// symtype is the type of the variables that objlist defines, or SYM_UNDEFINED
+// for an OBJ expression, which defines none.
 func getobjdeclaration(symtype int) {
-	var index int
-	var i int
 	if gettoken() != T_SYMBOL {
 		scanerror(T_SEMICOLON, "Object type name missing")
 		return
@@ -787,27 +753,23 @@ func getobjdeclaration(symtype int) {
 		getobjvars(name, symtype)
 		return
 	}
-	count := 0
 	var indices []int
 	oldmode := tokenmode(TM_DEFAULT)
 	for {
 		switch gettoken() {
 		case T_SYMBOL:
-			index = addelement(tokensymbol())
-			for i = 0; i < count; i++ {
-				if indices[i] == index {
-					scanerror(T_SEMICOLON, "Duplicate element name \"%s\"", tokensymbol())
-					tokenmode(oldmode)
-					return
-				}
+			index := addelement(tokensymbol())
+			if slices.Contains(indices, index) {
+				scanerror(T_SEMICOLON, "Duplicate element name \"%s\"", tokensymbol())
+				tokenmode(oldmode)
+				return
 			}
 			indices = append(indices, index)
-			count++
-			if gettoken() == T_COMMA {
+			switch gettoken() {
+			case T_COMMA:
 				continue
-			}
-			rescantoken()
-			if gettoken() != T_RIGHTBRACE {
+			case T_RIGHTBRACE:
+			default:
 				scanerror(T_SEMICOLON, "Bad object type definition")
 				tokenmode(oldmode)
 				return
@@ -815,14 +777,13 @@ func getobjdeclaration(symtype int) {
 			fallthrough
 		case T_RIGHTBRACE:
 			tokenmode(oldmode)
-			if defineobject(name, indices, count) != 0 {
+			if !defineobject(name, indices) {
 				scanerror(T_NULL, "Object type \"%s\" is already defined", name)
 				return
 			}
 			getobjvars(name, symtype)
 			return
 		case T_NEWLINE:
-			continue
 		default:
 			scanerror(T_SEMICOLON, "Bad object type definition")
 			tokenmode(oldmode)
@@ -831,7 +792,10 @@ func getobjdeclaration(symtype int) {
 	}
 }
 
-func getoneobj(index int, symtype int) {
+// getoneobj compiles the creation of an object of the type with the given
+// index, and its assignment to the variables named in front of a comma.
+func getoneobj(index, symtype int) {
+	defer nest()()
 	if gettoken() == T_SYMBOL {
 		if symtype == SYM_UNDEFINED {
 			rescantoken()
@@ -853,15 +817,9 @@ func getoneobj(index int, symtype int) {
 	rescantoken()
 }
 
-// getobjvars: Routine to assign a specified object-type value to each of a set of
-// variables in a "global", "local" or "static" declaration, or, if
-// symtype is SYM_UNDEFINED, to create one object value of the specified
-// type.
-//
-// given:
-//
-//	name            object name
-//	symtype         declaration type
+// getobjvars compiles the list of variables in an object declaration, and the
+// assignment of a new object of the type name to each.  If symtype is
+// SYM_UNDEFINED it creates only one object.
 func getobjvars(name string, symtype int) {
 	index := checkobject(name)
 	if index < 0 {
@@ -881,6 +839,7 @@ func getobjvars(name string, symtype int) {
 	}
 }
 
+// getmatdeclaration compiles the rest of a declaration of matrices.
 func getmatdeclaration(symtype int) {
 	for {
 		switch gettoken() {
@@ -888,9 +847,7 @@ func getmatdeclaration(symtype int) {
 			rescantoken()
 			getonematrix(symtype)
 			addop(OP_POP)
-			continue
 		case T_COMMA:
-			continue
 		default:
 			rescantoken()
 			return
@@ -898,7 +855,10 @@ func getmatdeclaration(symtype int) {
 	}
 }
 
+// getonematrix compiles the creation of a matrix and its assignment to the
+// variables named in front of its dimensions.
 func getonematrix(symtype int) {
+	defer nest()()
 	if gettoken() == T_SYMBOL {
 		if symtype == SYM_UNDEFINED {
 			rescantoken()
@@ -935,7 +895,6 @@ func getonematrix(symtype int) {
 		scanerror(T_SEMICOLON, "Left-bracket expected")
 		return
 	}
-	dim := 1
 	if gettoken() == T_RIGHTBRACKET {
 		if gettoken() == T_ASSIGN {
 			clearopt()
@@ -943,16 +902,11 @@ func getonematrix(symtype int) {
 			addopone(OP_NUMBER, -1)
 			clearopt()
 			addop(OP_ZERO)
-			addopone(OP_MATCREATE, dim)
+			addopone(OP_MATCREATE, 1)
 			addop(OP_ZERO)
 			addop(OP_INITFILL)
-			count := 0
-			count = getinitlist()
-			index := addqconstant(itoq(count))
-			if index < 0 {
-				mathError("Cannot allocate constant")
-			}
-			curfunc.fOpcodes[patchpc] = index
+			count := getinitlist() // may move fOpcodes
+			curfunc.fOpcodes[patchpc] = addqconstant(itoq(count))
 			return
 		}
 		rescantoken()
@@ -974,11 +928,13 @@ func getonematrix(symtype int) {
 	rescantoken()
 }
 
+// creatematrix compiles the dimensions of a matrix up to the right bracket,
+// and those of the matrices that are its elements if more follow.
 func creatematrix() {
-	dim := 0
-	for {
+	defer nest()()
+	for dim := 1; ; dim++ {
 		if gettoken() == T_RIGHTBRACKET {
-			addopone(OP_MATCREATE, dim)
+			addopone(OP_MATCREATE, dim-1)
 			if gettoken() == T_LEFTBRACKET {
 				creatematrix()
 			} else {
@@ -989,7 +945,7 @@ func creatematrix() {
 			return
 		}
 		rescantoken()
-		if preInc(&dim) > MAXDIM {
+		if dim > MAXDIM {
 			scanerror(T_SEMICOLON, "Only %d dimensions allowed", MAXDIM)
 			return
 		}
@@ -1020,19 +976,21 @@ func creatematrix() {
 	}
 }
 
-// getinitlist: Get an optional initialization list for a matrix or object definition.
-// Returns the number of elements that are in the list, or -1 on parse error.
+// getinitlist compiles the list of initial values of a matrix or object:
 //
-//	initlist = { assignment [ , assignment ] ... }.
+//	'{' [ assignment ] [ ',' [ assignment ] ] ... '}'
+//
+// where an assignment can also be a list in braces.  It returns the index of
+// the last element, or -1 on a syntax error.
 func getinitlist() int {
-	var index int
+	defer nest()()
 	oldmode := tokenmode(TM_DEFAULT)
 	if gettoken() != T_LEFTBRACE {
 		scanerror(T_SEMICOLON, "Missing left brace for initialization list")
 		tokenmode(oldmode)
 		return -1
 	}
-	for index = 0; ; index++ {
+	for index := 0; ; index++ {
 		switch gettoken() {
 		case T_COMMA, T_NEWLINE:
 			continue
@@ -1063,8 +1021,7 @@ func getinitlist() int {
 	}
 }
 
-// getcondition: Get a condition.
-// condition = '(' assignment ')'.
+// getcondition compiles an expression list in parentheses.
 func getcondition() {
 	if gettoken() != T_LEFTPAREN {
 		scanerror(T_SEMICOLON, "Missing left parenthesis for condition")
@@ -1073,15 +1030,15 @@ func getcondition() {
 	getexprlist()
 	if gettoken() != T_RIGHTPAREN {
 		scanerror(T_SEMICOLON, "Missing right parenthesis for condition")
-		return
 	}
 }
 
-// getexprlist: Get an expression list consisting of one or more expressions,
-// separated by commas.  The value of the list is that of the final expression.
-// This is the top level routine for parsing expressions.
-// Returns flags describing the type of the last assignment or expression found.
-// exprlist = assignment [ ',' assignment ] ...
+// getexprlist compiles expressions separated by commas, of which the last one
+// is the value of the list.  Like the functions below, which compile the parts
+// of an expression in order of precedence, it returns the EXPR_ flags of the
+// result.
+//
+//	exprlist = assignment [ ',' assignment ] ...
 func getexprlist() int {
 	typ := getopassignment()
 	for gettoken() == T_COMMA {
@@ -1092,56 +1049,49 @@ func getexprlist() int {
 	return typ
 }
 
-// getopassignment: Get an op-assignment or possibly just an assignment or expression.
-// Returns flags describing the type of assignment or expression found.
-// assignment = lvalue '=' assignment
-//
-//	| lvalue '+=' assignment
-//	| lvalue '-=' assignment
-//	| lvalue '*=' assignment
-//	| lvalue '/=' assignment
-//	| lvalue '%=' assignment
-//	| lvalue '//=' assignment
-//	| lvalue '&=' assignment
-//	| lvalue '|=' assignment
-//	| lvalue '<<=' assignment
-//	| lvalue '>>=' assignment
-//	| lvalue '^=' assignment
-//	| lvalue '**=' assignment
-//	| orcond.
-func getopassignment() int {
-	var op int
-	typ := getassignment()
-	switch gettoken() {
+// assignop returns the opcode for an assignment token such as T_PLUSEQUALS.
+func assignop(tok int) (op int, ok bool) {
+	switch tok {
 	case T_PLUSEQUALS:
-		op = OP_ADD
+		return OP_ADD, true
 	case T_MINUSEQUALS:
-		op = OP_SUB
+		return OP_SUB, true
 	case T_MULTEQUALS:
-		op = OP_MUL
+		return OP_MUL, true
 	case T_DIVEQUALS:
-		op = OP_DIV
+		return OP_DIV, true
 	case T_SLASHSLASHEQUALS:
-		op = OP_QUO
+		return OP_QUO, true
 	case T_MODEQUALS:
-		op = OP_MOD
+		return OP_MOD, true
 	case T_ANDEQUALS:
-		op = OP_AND
+		return OP_AND, true
 	case T_OREQUALS:
-		op = OP_OR
+		return OP_OR, true
 	case T_LSHIFTEQUALS:
-		op = OP_LEFTSHIFT
+		return OP_LEFTSHIFT, true
 	case T_RSHIFTEQUALS:
-		op = OP_RIGHTSHIFT
+		return OP_RIGHTSHIFT, true
 	case T_POWEREQUALS:
-		op = OP_POWER
+		return OP_POWER, true
 	case T_HASHEQUALS:
-		op = OP_HASHOP
+		return OP_HASHOP, true
 	case T_TILDEEQUALS:
-		op = OP_XOR
+		return OP_XOR, true
 	case T_BACKSLASHEQUALS:
-		op = OP_SETMINUS
-	default:
+		return OP_SETMINUS, true
+	}
+	return 0, false
+}
+
+// getopassignment compiles an assignment, possibly with an operator:
+//
+//	lvalue { '+=' | '-=' | '*=' | '/=' | '//=' | '%=' | '&=' | '|=' |
+//		'<<=' | '>>=' | '^=' | '**=' | '#=' | '~=' | '\=' } assignment
+func getopassignment() int {
+	typ := getassignment()
+	op, ok := assignop(gettoken())
+	if !ok {
 		rescantoken()
 		return typ
 	}
@@ -1151,60 +1101,37 @@ func getopassignment() int {
 		return EXPR_RVALUE | EXPR_ASSIGN
 	}
 	writeindexop()
-	for {
+	for ok {
 		addop(OP_DUPLICATE)
 		if gettoken() == T_LEFTBRACE {
 			rescantoken()
 			addop(OP_DUPVALUE)
-			getinitlist()
-			for gettoken() == T_ASSIGN {
-				getinitlist()
-			}
-			rescantoken()
+			getinitlists()
 		} else {
 			rescantoken()
 			getassignment()
 		}
 		addop(op)
 		addop(OP_ASSIGN)
-		switch gettoken() {
-		case T_PLUSEQUALS:
-			op = OP_ADD
-		case T_MINUSEQUALS:
-			op = OP_SUB
-		case T_MULTEQUALS:
-			op = OP_MUL
-		case T_DIVEQUALS:
-			op = OP_DIV
-		case T_SLASHSLASHEQUALS:
-			op = OP_QUO
-		case T_MODEQUALS:
-			op = OP_MOD
-		case T_ANDEQUALS:
-			op = OP_AND
-		case T_OREQUALS:
-			op = OP_OR
-		case T_LSHIFTEQUALS:
-			op = OP_LEFTSHIFT
-		case T_RSHIFTEQUALS:
-			op = OP_RIGHTSHIFT
-		case T_POWEREQUALS:
-			op = OP_POWER
-		case T_HASHEQUALS:
-			op = OP_HASHOP
-		case T_TILDEEQUALS:
-			op = OP_XOR
-		case T_BACKSLASHEQUALS:
-			op = OP_SETMINUS
-		default:
-			rescantoken()
-			return EXPR_ASSIGN
-		}
+		op, ok = assignop(gettoken())
 	}
+	rescantoken()
+	return EXPR_ASSIGN
 }
 
-// getassignment: Get an assignment (lvalue = ...) or possibly just an expression
+// getinitlists compiles one or more initialization lists, with equals signs
+// between them.
+func getinitlists() {
+	getinitlist()
+	for gettoken() == T_ASSIGN {
+		getinitlist()
+	}
+	rescantoken()
+}
+
+// getassignment compiles an assignment (lvalue = ...) or just an expression.
 func getassignment() int {
+	defer nest()()
 	switch gettoken() {
 	case T_COMMA, T_SEMICOLON, T_NEWLINE, T_RIGHTPAREN, T_RIGHTBRACKET, T_RIGHTBRACE, T_EOF:
 		addop(OP_UNDEF)
@@ -1234,11 +1161,7 @@ func getassignment() int {
 	writeindexop()
 	if gettoken() == T_LEFTBRACE {
 		rescantoken()
-		getinitlist()
-		for gettoken() == T_ASSIGN {
-			getinitlist()
-		}
-		rescantoken()
+		getinitlists()
 		return EXPR_ASSIGN
 	}
 	rescantoken()
@@ -1247,78 +1170,61 @@ func getassignment() int {
 	return EXPR_ASSIGN
 }
 
-// getaltcond: Get a possible conditional result expression (question mark).
-// Flags are returned indicating the type of expression found.
-// altcond = orcond [ '?' orcond ':' altcond ].
+// getaltcond compiles an expression that may be conditional:
+//
+//	altcond = orcond [ '?' altcond ':' altcond ]
 func getaltcond() int {
-	var donelab Label
-	var altlab Label
+	defer nest()()
 	typ := getorcond()
 	if gettoken() != T_QUESTIONMARK {
 		rescantoken()
 		return typ
 	}
-	clearlabel(&donelab)
-	clearlabel(&altlab)
-	addoplabel(OP_JUMPZ, &altlab)
+	donelab, altlab := newlabel(), newlabel()
+	addoplabel(OP_JUMPZ, altlab)
 	typ = getaltcond()
 	if gettoken() != T_COLON {
 		scanerror(T_SEMICOLON, "Missing colon for conditional expression")
 		return EXPR_RVALUE
 	}
-	addoplabel(OP_JUMP, &donelab)
-	setlabel(&altlab)
+	addoplabel(OP_JUMP, donelab)
+	setlabel(altlab)
 	typ |= getaltcond()
-	setlabel(&donelab)
+	setlabel(donelab)
 	return typ
 }
 
-// getorcond: Get a possible conditional or expression.
-// Flags are returned indicating the type of expression found.
-// orcond = andcond [ '||' andcond ] ...
+// getorcond compiles andcond [ '||' andcond ] ...
 func getorcond() int {
-	var donelab Label
-	clearlabel(&donelab)
+	donelab := newlabel()
 	typ := getandcond()
 	for gettoken() == T_OROR {
-		addoplabel(OP_CONDORJUMP, &donelab)
+		addoplabel(OP_CONDORJUMP, donelab)
 		typ |= getandcond()
 	}
 	rescantoken()
 	if donelab.lChain >= 0 {
-		setlabel(&donelab)
+		setlabel(donelab)
 	}
 	return typ
 }
 
-// getandcond: Get a possible conditional and expression.
-// Flags are returned indicating the type of expression found.
-// andcond = relation [ '&&' relation ] ...
+// getandcond compiles relation [ '&&' relation ] ...
 func getandcond() int {
-	var donelab Label
-	clearlabel(&donelab)
+	donelab := newlabel()
 	typ := getrelation()
 	for gettoken() == T_ANDAND {
-		addoplabel(OP_CONDANDJUMP, &donelab)
+		addoplabel(OP_CONDANDJUMP, donelab)
 		typ |= getrelation()
 	}
 	rescantoken()
 	if donelab.lChain >= 0 {
-		setlabel(&donelab)
+		setlabel(donelab)
 	}
 	return typ
 }
 
-// getrelation: Get a possible relation (equality or inequality), or just an expression.
-// Flags are returned indicating the type of relation found.
-// relation = sum '==' sum
-//
-//	| sum '!=' sum
-//	| sum '<=' sum
-//	| sum '>=' sum
-//	| sum '<' sum
-//	| sum '>' sum
-//	| sum.
+// getrelation compiles sum [ { '==' | '!=' | '<' | '>' | '<=' | '>=' } sum ].
 func getrelation() int {
 	var op int
 	typ := getsum()
@@ -1347,9 +1253,7 @@ func getrelation() int {
 	return EXPR_RVALUE
 }
 
-// getsum: Get an expression made up of sums of products.
-// Flags indicating the type of expression found are returned.
-// sum = product [ {'+' | '-'} product ] ...
+// getsum compiles [ '+' | '-' ] product [ { '+' | '-' | '#' } product ] ...
 func getsum() int {
 	var op int
 	typ := EXPR_RVALUE
@@ -1385,9 +1289,7 @@ func getsum() int {
 	}
 }
 
-// getproduct: Get the product of arithmetic or expressions.
-// Flags indicating the type of expression found are returned.
-// product = orexpr [ {'*' | '/' | '//' | '%'} orexpr ] ...
+// getproduct compiles orexpr [ { '*' | '/' | '//' | '%' } orexpr ] ...
 func getproduct() int {
 	var op int
 	typ := getorexpr()
@@ -1414,9 +1316,7 @@ func getproduct() int {
 	}
 }
 
-// getorexpr: Get an expression made up of arithmetic or operators.
-// Flags indicating the type of expression found are returned.
-// orexpr = andexpr [ '|' andexpr ] ...
+// getorexpr compiles andexpr [ '|' andexpr ] ...
 func getorexpr() int {
 	typ := getandexpr()
 	for gettoken() == T_OR {
@@ -1431,9 +1331,7 @@ func getorexpr() int {
 	return typ
 }
 
-// getandexpr: Get an expression made up of arithmetic and operators.
-// Flags indicating the type of expression found are returned.
-// andexpr = shiftexpr [ '&' shiftexpr ] ...
+// getandexpr compiles shiftexpr [ { '&' | '~' | '\' } shiftexpr ] ...
 func getandexpr() int {
 	var op int
 	typ := getshiftexpr()
@@ -1458,20 +1356,12 @@ func getandexpr() int {
 	}
 }
 
-// getshiftexpr: Get a shift or power expression.
-// Flags indicating the type of expression found are returned.
-// shift = '+' shift
+// getshiftexpr compiles a shift or power expression, or a unary operator:
 //
-//	| '-' shift
-//	| '/' shift
-//	| '\' shift
-//	| '~' shift
-//	| '#' shift
-//	| reference '^' shiftexpr
-//	| reference '<<' shiftexpr
-//	| reference '>>' shiftexpr
-//	| reference.
+//	{ '+' | '-' | '!' | '/' | '\' | '~' | '#' } shiftexpr
+//	reference [ { '^' | '<<' | '>>' } shiftexpr ]
 func getshiftexpr() int {
+	defer nest()()
 	op := 0
 	switch gettoken() {
 	case T_PLUS:
@@ -1515,11 +1405,12 @@ func getshiftexpr() int {
 	return EXPR_RVALUE
 }
 
-// getreference: set an address or dereference indicator
-// address = '&' term
-// dereference = '*' term
+// getreference compiles an address, a dereference or an increment expression:
+//
+//	{ '&' | '*' | '**' } reference
+//	incdecexpr
 func getreference() int {
-	var typ int
+	defer nest()()
 	switch gettoken() {
 	case T_ANDAND:
 		scanerror(T_NULL, "&& used as prefix operator")
@@ -1527,25 +1418,23 @@ func getreference() int {
 	case T_AND:
 		getreference()
 		addop(OP_PTR)
-		typ = EXPR_RVALUE
+		return EXPR_RVALUE
 	case T_MULT:
 		getreference()
 		addop(OP_DEREF)
-		typ = 0
+		return 0
 	case T_POWER:
 		getreference()
 		addop(OP_DEREF)
 		addop(OP_DEREF)
-		typ = 0
+		return 0
 	default:
 		rescantoken()
-		typ = getincdecexpr()
+		return getincdecexpr()
 	}
-	return typ
 }
 
-// getincdecexpr: get an increment or decrement expression
-// ++expr, --expr, expr++, expr--
+// getincdecexpr compiles a term that '++', '--' or '!' may follow.
 func getincdecexpr() int {
 	typ := getterm()
 	tok := gettoken()
@@ -1559,20 +1448,16 @@ func getincdecexpr() int {
 		} else {
 			addop(OP_POSTDEC)
 		}
-		for {
-			tok = gettoken()
-			switch tok {
-			case T_PLUSPLUS:
+		tok = gettoken()
+		for tok == T_PLUSPLUS || tok == T_MINUSMINUS {
+			if tok == T_PLUSPLUS {
 				addop(OP_PREINC)
-				continue
-			case T_MINUSMINUS:
+			} else {
 				addop(OP_PREDEC)
-				continue
-			default:
-				addop(OP_POP)
 			}
-			break
+			tok = gettoken()
 		}
+		addop(OP_POP)
 		typ = EXPR_RVALUE | EXPR_ASSIGN
 	}
 	if tok == T_NOT {
@@ -1584,22 +1469,20 @@ func getincdecexpr() int {
 	return typ
 }
 
-// getterm: Get a single term.
-// Flags indicating the type of value found are returned.
-// term = lvalue
+// getterm compiles a single term, which is one of
 //
-//	| lvalue '[' assignment ']'
-//	| lvalue '++'
-//	| lvalue '--'
-//	| real_number
-//	| imaginary_number
-//	| '.'
-//	| string
-//	| '(' assignment ')'
-//	| function [ '(' [assignment  [',' assignment] ] ')' ]
-//	| '!' term
+//	lvalue
+//	lvalue '[' assignment ']'
+//	'++' term
+//	'--' term
+//	number
+//	'.'
+//	string
+//	'(' exprlist ')'
+//	function '(' [ assignment [ ',' assignment ] ... ] ')'
+//	'*' term
 func getterm() int {
-	var oldmode int
+	defer nest()()
 	typ := 0
 	switch gettoken() {
 	case T_NUMBER:
@@ -1610,7 +1493,6 @@ func getterm() int {
 		typ = EXPR_RVALUE | EXPR_CONST
 	case T_OLDVALUE:
 		addop(OP_OLDVALUE)
-		typ = 0
 	case T_STRING:
 		addopone(OP_STRING, tokenstring())
 		typ = EXPR_RVALUE
@@ -1629,7 +1511,7 @@ func getterm() int {
 		addop(OP_PREDEC)
 		typ = EXPR_ASSIGN
 	case T_LEFTPAREN:
-		oldmode = tokenmode(TM_DEFAULT)
+		oldmode := tokenmode(TM_DEFAULT)
 		typ = getexprlist()
 		if gettoken() != T_RIGHTPAREN {
 			scanerror(T_SEMICOLON, "Missing right parenthesis")
@@ -1647,84 +1529,68 @@ func getterm() int {
 	case T_MULT:
 		getterm()
 		addop(OP_DEREF)
-		typ = 0
 	case T_POWER:
 		getterm()
 		addop(OP_DEREF)
 		addop(OP_DEREF)
-		typ = 0
 	case T_GLOBAL:
-		if gettoken() != T_SYMBOL {
-			scanerror(T_NULL, "No identifier after global specifier")
-			break
-		}
-		rescantoken()
-		typ = getidexpr(true, T_GLOBAL)
+		typ = getscopedid(T_GLOBAL, "global")
 	case T_LOCAL:
-		if gettoken() != T_SYMBOL {
-			scanerror(T_NULL, "No identifier after local specifier")
-			break
-		}
-		rescantoken()
-		typ = getidexpr(true, T_LOCAL)
+		typ = getscopedid(T_LOCAL, "local")
 	case T_STATIC:
-		if gettoken() != T_SYMBOL {
-			scanerror(T_NULL, "No identifier after static specifier")
-			break
-		}
-		rescantoken()
-		typ = getidexpr(true, T_STATIC)
+		typ = getscopedid(T_STATIC, "static")
 	case T_LEFTBRACKET:
 		scanerror(T_NULL, "Left bracket with no preceding lvalue")
 	case T_PERIOD:
 		scanerror(T_NULL, "Period with no preceding lvalue")
 	default:
-		if iskeyword(typ) {
-			scanerror(T_NULL, "Expression contains reserved keyword")
-			break
-		}
 		rescantoken()
 		scanerror(T_COMMA, "Missing expression")
 	}
-	if typ == 0 {
-		for {
-			switch gettoken() {
-			case T_LEFTBRACKET:
-				rescantoken()
-				getmatargs()
-				typ = 0
-			case T_PERIOD:
-				getelement()
-				typ = 0
-			case T_LEFTPAREN:
-				scanerror(T_NULL, "Function calls not allowed as expressions")
-				fallthrough
-			default:
-				rescantoken()
-				return typ
-			}
+	if typ != 0 {
+		return typ
+	}
+	for {
+		switch gettoken() {
+		case T_LEFTBRACKET:
+			rescantoken()
+			getmatargs()
+		case T_PERIOD:
+			getelement()
+		case T_LEFTPAREN:
+			scanerror(T_NULL, "Function calls not allowed as expressions")
+			fallthrough
+		default:
+			rescantoken()
+			return 0
 		}
 	}
-	return typ
 }
 
-// getidexpr: Read in an identifier expressions.
-// This is a symbol name followed by parenthesis, or by square brackets or
-// element references.  The symbol can be a global or a local variable name.
-// Returns the type of expression found.
+// getscopedid compiles an identifier expression after the keyword name, whose
+// token tok is the scope of the identifier.
+func getscopedid(tok int, name string) int {
+	if gettoken() != T_SYMBOL {
+		scanerror(T_NULL, "No identifier after %s specifier", name)
+		return 0
+	}
+	rescantoken()
+	return getidexpr(true, tok)
+}
+
+// getidexpr compiles an identifier, which arguments in parentheses, indices in
+// square brackets and element names can follow.  If okmat is false it stops in
+// front of a square bracket.  autodef is that of usesymbol.
 func getidexpr(okmat bool, autodef int) int {
-	var name string
-	var oldmode int
-	typ := 0
-	if !getid(&name) {
-		return typ
+	name, ok := getid()
+	if !ok {
+		return 0
 	}
 	switch gettoken() {
 	case T_LEFTPAREN:
-		oldmode = tokenmode(TM_DEFAULT)
+		oldmode := tokenmode(TM_DEFAULT)
 		getcallargs(name)
 		tokenmode(oldmode)
-		typ = 0
 	case T_ASSIGN:
 		if autodef != T_GLOBAL && autodef != T_LOCAL && autodef != T_STATIC {
 			autodef = 1
@@ -1739,145 +1605,88 @@ func getidexpr(okmat bool, autodef int) int {
 		case T_LEFTBRACKET:
 			rescantoken()
 			if !okmat {
-				return typ
+				return 0
 			}
 			getmatargs()
-			typ = 0
 		case T_ARROW:
 			addop(OP_DEREF)
 			fallthrough
 		case T_PERIOD:
 			getelement()
-			typ = 0
 		case T_LEFTPAREN:
 			scanerror(T_NULL, "Function calls not allowed as expressions")
 			fallthrough
 		default:
 			rescantoken()
-			return typ
+			return 0
 		}
 	}
 }
 
-// getsymvalue: return the VALUE of a symbol
-//
-// given:
-//
-//	name    symbol name
-//	v_p     pointer to value return
-//
-// returns:
-//
-//	symbol type found:
-//
-//	        SYM_UNDEFINED   no such symbol
-//	        SYM_GLOBAL      global symbol found
-//
-// NOTE: This is a special hack to allow some special code in getfilename()
-//
-//	to get the value of a symbol.  It should NOT be used in the
-//	general op code generation / calc code parsing case.
-func getsymvalue(name string, vP *Value) int {
-	if name == "" || vP == nil {
-		return SYM_UNDEFINED
+// getsymvalue returns the value of a global variable, for getfilename.
+func getsymvalue(name string) (Value, bool) {
+	gp := findglobal(name)
+	if gp == nil {
+		return Value{}, false
 	}
-	gRet := findglobal(name)
-	if gRet != nil {
-		*vP = gRet.gValue
-		return SYM_GLOBAL
-	}
-	return SYM_UNDEFINED
+	return gp.gValue, true
 }
 
-// getfilename: Read in a filename for a read or write command.
-// Both quoted and unquoted filenames are handled here.
-// The name must be terminated by an end of line or semicolon.
-// Returns true if the filename was successfully parsed.
-//
-// given:
-//
-//	name            filename to read
-//	namelen         length of filename buffer including NUL byte
-//	once            non-NULL => set to true of -once read
-func getfilename(name *string, once *bool) int {
-	var s *String
-	var symstr string
-	var val Value
-	var i int
+// getfilename reads a file name of a read, write or help command, either
+// quoted or up to the next space or semicolon.  $name stands for the value of
+// a global variable.  With onceOk, the option -once can precede the name, and
+// once reports whether it does.  At the end of the command ok is false.
+func getfilename(onceOk bool) (name string, once, ok bool) {
 	tokenmode(TM_NEWLINES | TM_ALLSYMS)
-	for i = 2; i > 0; i-- {
+	for {
 		switch gettoken() {
 		case T_STRING:
-			s = findstring(tokenstring())
-			*name = s.text()
+			name = findstring(tokenstring()).text()
 		case T_SYMBOL:
-			symstr = tokensymbol()
-			if symstr[0] == '$' {
-				symstr = symstr[1:]
-				if getsymvalue(symstr, &val) != 0 {
-					if val.vType == V_STR {
-						symstr = val.vStr().text()
-						if symstr == "" {
-							mathError("string value pointer is NULL!!")
-						}
-					} else {
-						mathError("a filename variable must be a string")
-					}
-				} else {
-					mathError("no such global variable")
-				}
+			name = tokensymbol()
+			if name[0] != '$' {
+				break
 			}
-			*name = symstr
-		case T_NEWLINE:
-			rescantoken()
-			return 1
+			val, found := getsymvalue(name[1:])
+			if !found {
+				mathError("no such global variable")
+			}
+			if val.vType != V_STR {
+				mathError("a filename variable must be a string")
+			}
+			name = val.vStr().text()
 		default:
 			rescantoken()
-			return -1
+			return "", once, false
 		}
-		if i == 2 && once != nil {
-			*once = *name == "-once"
-			if *once {
-				continue
-			}
+		if !onceOk || once || name != "-once" {
+			return name, once, true
 		}
-		break
+		once = true
 	}
-	return 0
 }
 
-// stringindex: Useful routine to return the index of one string within another one
-// which has the format:  "str1\000str2\000str3\000...strn\0\0".  Index starts
-// at one for the first string.  Returns zero if the string being checked
-// is not contained in the formatted string.
-//
-// Be sure to use \000 instead of \0.  ANSI-C compilers interpret "foo\0foo..."
-// as "foo\017oo...".
-//
-// given:
-//
-//	format          string formatted into substrings
-//	test            string to be found in formatted string
-func stringindex(format string, test string) int {
-	for i, f := range strings.Split(strings.TrimRight(format, "\x00"), "\x00") {
-		if f == test {
-			return i + 1
-		}
-	}
-	return 0
+// showNames are the first four letters of the items of the show statement.
+// The number of an item is its position, counted from 1.
+var showNames = []string{
+	"buil", "real", "func", "objf", "conf", "objt", "file", "size", "erro", "cust",
+	"bloc", "cons", "glob", "stat", "numb", "redc", "stri", "lite", "opco",
 }
 
-// getshowstatement: Read the show command to display useful information
+// stringindex returns the position of a string in a list, counted from 1, or
+// 0 if it is not there.
+func stringindex(list []string, test string) int { return slices.Index(list, test) + 1 }
+
+// getshowstatement compiles the rest of a show statement.
 func getshowstatement() {
-	var name string
 	var arg int
 	switch gettoken() {
 	case T_SYMBOL:
-		name = tokensymbol()
+		name := tokensymbol()
 		if len(name) > 4 {
 			name = name[:4]
 		}
-		arg = stringindex("buil\000real\000func\000objf\000conf\000objt\000file\000size\000erro\000cust\000bloc\000cons\000glob\000stat\000numb\000redc\000stri\000lite\000opco\000", name)
+		arg = stringindex(showNames, name)
 	case T_GLOBAL:
 		arg = 13
 	case T_STATIC:
@@ -1910,8 +1719,8 @@ func getshowstatement() {
 	}
 }
 
-// getmatargs: Read in a set of matrix index arguments, surrounded with square brackets.
-// This also handles double square brackets for 'fast indexing'.
+// getmatargs compiles matrix indices in square brackets, or the index in
+// double square brackets for fast indexing.
 func getmatargs() {
 	if gettoken() != T_LEFTBRACKET {
 		scanerror(T_NULL, "Matrix indexing expected")
@@ -1929,14 +1738,12 @@ func getmatargs() {
 		return
 	}
 	rescantoken()
-	dim := 0
 	if gettoken() == T_RIGHTBRACKET {
-		addoptwo(OP_INDEXADDR, dim, 0)
+		addoptwo(OP_INDEXADDR, 0, 0)
 		return
 	}
 	rescantoken()
-	for {
-		dim++
+	for dim := 1; ; dim++ {
 		getopassignment()
 		switch gettoken() {
 		case T_RIGHTBRACKET:
@@ -1951,11 +1758,11 @@ func getmatargs() {
 	}
 }
 
-// getelement: Get an element of an object reference.
-// The leading period which introduces the element has already been read.
+// getelement compiles a reference to an element of an object.  The period in
+// front of its name has already been read.
 func getelement() {
-	var name string
-	if !getid(&name) {
+	name, ok := getid()
+	if !ok {
 		return
 	}
 	index := findelement(name)
@@ -1966,31 +1773,25 @@ func getelement() {
 	addopone(OP_ELEMADDR, index)
 }
 
-// getid: Read in a single symbol name and copy its value into the given buffer.
-// Returns true if a valid symbol id was found.
-func getid(buf *string) bool {
+// getid reads the name of a symbol.
+func getid() (string, bool) {
 	typ := gettoken()
 	if iskeyword(typ) {
 		scanerror(T_NULL, "Reserved keyword used as symbol name")
-		*buf = ""
-		return false
+		return "", false
 	}
 	if typ != T_SYMBOL {
 		rescantoken()
 		scanerror(T_NULL, "Symbol name expected")
-		*buf = ""
-		return false
+		return "", false
 	}
-	*buf = tokensymbol()
-	return true
+	return tokensymbol(), true
 }
 
-// definesymbol: Define a symbol name to be of the specified symbol type.  The scope
-// of a static variable with the same name is terminated if symtype is
-// global or if symtype is static and the old variable is at the same
-// level.  Warnings are issued when a global or local variable is
-// redeclared and when in the same body the variable will be accessible only
-// ^ with the appropriate specifier.
+// definesymbol declares a variable of the type symtype.  That ends the scope
+// of a static variable of the same name if the new one is global, or is
+// static at the same scope level.  Declaring a variable again, or one that
+// hides another of the function, causes a warning.
 func definesymbol(name string, symtype int) {
 	switch symboltype(name) {
 	case SYM_STATIC:
@@ -2007,24 +1808,23 @@ func definesymbol(name string, symtype int) {
 			warning("redeclaration of local \"%s\"", name)
 			return
 		}
-		if symtype == SYM_GLOBAL && conf.dupvarWarn {
-			warning("both local and global \"%s\" defined", name)
-			break
-		}
 		if conf.dupvarWarn {
-			warning("both local and static \"%s\" defined", name)
+			if symtype == SYM_GLOBAL {
+				warning("both local and global \"%s\" defined", name)
+			} else {
+				warning("both local and static \"%s\" defined", name)
+			}
 		}
 	case SYM_PARAM:
-		if symtype == SYM_LOCAL && conf.dupvarWarn {
-			warning("both local and parameter \"%s\" defined", name)
-			break
-		}
-		if symtype == SYM_GLOBAL && conf.dupvarWarn {
-			warning("both global and parameter \"%s\" defined", name)
-			break
-		}
 		if conf.dupvarWarn {
-			warning("both static and parameter \"%s\" defined", name)
+			switch symtype {
+			case SYM_LOCAL:
+				warning("both local and parameter \"%s\" defined", name)
+			case SYM_GLOBAL:
+				warning("both global and parameter \"%s\" defined", name)
+			default:
+				warning("both static and parameter \"%s\" defined", name)
+			}
 		}
 	}
 	if symtype == SYM_LOCAL {
@@ -2034,16 +1834,10 @@ func definesymbol(name string, symtype int) {
 	}
 }
 
-// usesymbol: Check a symbol name to see if it is known and generate code to reference it.
-// The symbol can be either a parameter name, a local name, or a global name.
-// If autodef is true, we automatically define the name as a global symbol
-// if it is not yet known.
-//
-// given:
-//
-//	name            symbol name to be checked
-//	autodef         1 => define if symbol is not known
-//	                T_GLOBAL => get global, define if necessary
+// usesymbol compiles a reference to a variable.  autodef tells what to do:
+// T_GLOBAL, T_LOCAL or T_STATIC means the variable of that scope, which is
+// defined if needed; 1 means the one in the innermost scope, and to define a
+// global one if there is none, outside of functions; 0 means not to define any.
 func usesymbol(name string, autodef int) {
 	typ := symboltype(name)
 	if autodef == T_GLOBAL {
@@ -2083,13 +1877,10 @@ func usesymbol(name string, autodef int) {
 	addopptr(OP_GLOBALADDR, findglobal(name))
 }
 
-// getcallargs: Get arguments for a function call.
-// The name and beginning parenthesis has already been seen.
-// callargs = [ [ '&' ] assignment  [',' [ '&' ] assignment] ] ')'.
+// getcallargs compiles the arguments of a call of the function name, after the
+// left parenthesis:
 //
-// given:
-//
-//	name            name of function
+//	[ [ '`' ] assignment ] [ ',' [ [ '`' ] assignment ] ] ... ')'
 func getcallargs(name string) {
 	op := OP_CALL
 	index := getbuiltinfunc(name)
@@ -2097,23 +1888,21 @@ func getcallargs(name string) {
 		op = OP_USERCALL
 		index = adduserfunc(name)
 	}
-	if gettoken() == T_RIGHTPAREN {
+	call := func(argcount int) {
 		if op == OP_CALL {
-			builtincheck(index, 0)
+			builtincheck(index, argcount)
 		}
-		addopfunction(op, index, 0)
+		addopfunction(op, index, argcount)
+	}
+	if gettoken() == T_RIGHTPAREN {
+		call(0)
 		return
 	}
 	rescantoken()
-	argcount := 0
-	for {
-		argcount++
+	for argcount := 1; ; argcount++ {
 		if gettoken() == T_RIGHTPAREN {
 			addop(OP_UNDEF)
-			if op == OP_CALL {
-				builtincheck(index, argcount)
-			}
-			addopfunction(op, index, argcount)
+			call(argcount)
 			return
 		}
 		rescantoken()
@@ -2129,8 +1918,7 @@ func getcallargs(name string) {
 		getopassignment()
 		if addrflag {
 			writeindexop()
-		}
-		if !addrflag && op != OP_CALL {
+		} else if op != OP_CALL {
 			addop(OP_GETVALUE)
 		}
 		if name == "quomod" && argcount > 2 {
@@ -2138,10 +1926,7 @@ func getcallargs(name string) {
 		}
 		switch gettoken() {
 		case T_RIGHTPAREN:
-			if op == OP_CALL {
-				builtincheck(index, argcount)
-			}
-			addopfunction(op, index, argcount)
+			call(argcount)
 			return
 		case T_COMMA:
 		default:
@@ -2151,28 +1936,42 @@ func getcallargs(name string) {
 	}
 }
 
-// doChangedir: Change the current directory.  If no directory is given, assume home.
+// doChangedir runs the cd command.  Without a directory it changes to the
+// home directory.
 func doChangedir() {
-	var p string
 	tokenmode(TM_NEWLINES | TM_ALLSYMS)
-	var s *String
-	s = nil
+	p := home
 	switch gettoken() {
 	case T_STRING:
-		s = findstring(tokenstring())
-		p = s.text()
+		p = findstring(tokenstring()).text()
 	case T_SYMBOL:
 		p = tokensymbol()
-	default:
-		p = home
-	}
-	if p == "" {
-		eprintf("Cannot determine HOME directory\n")
 	}
 	if err := os.Chdir(p); err != nil {
-		eprintf("%s: %s\n", p, strerror(errnoOf(err)))
+		if p != "" { // like perror(3)
+			p += ": "
+		}
+		eprintf("%s%s\n", p, strerror(errnoOf(err)))
 	}
 }
+
+// maxNesting limits how deep the parser calls itself.  Go cannot recover
+// from running out of stack, which deeper nested source could cause.
+const maxNesting = 600000
+
+var nesting int
+
+// nest counts a call of a recursive parsing function.  The function it
+// returns is to be deferred, and ends the call.
+func nest() func() {
+	if nesting >= maxNesting {
+		mathError("Expression or statement nested too deeply")
+	}
+	nesting++
+	return unnest
+}
+
+func unnest() { nesting-- }
 
 func isrvalue(x int) bool  { return x&EXPR_RVALUE != 0 }
 func isassign(x int) bool  { return x&EXPR_ASSIGN != 0 }

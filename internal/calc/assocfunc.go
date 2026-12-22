@@ -22,7 +22,7 @@ func associndex(ap *Assoc, create bool, dim int, indices []*Value) *Value {
 		mathError("Negative dimension for indexing association")
 	}
 	var hash uint32 = QUICKHASH_BASIS
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		hash = hashvalue(indices[i], hash)
 	}
 	listhead := &ap.aTable[hash%uint32(ap.aSize)]
@@ -39,7 +39,7 @@ func associndex(ap *Assoc, create bool, dim int, indices []*Value) *Value {
 		return &assocNull
 	}
 	ep := &AssocElem{eDim: dim, eHash: hash, eIndices: make([]Value, dim)}
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		copyvalue(indices[i], &ep.eIndices[i])
 	}
 	ep.eNext = *listhead
@@ -92,8 +92,8 @@ func elemindex(ap *Assoc, index int) *AssocElem {
 	if index < 0 || index > ap.aCount {
 		return nil
 	}
-	for i := 0; i < ap.aSize; i++ {
-		for ep := ap.aTable[i]; ep != nil; ep = ep.eNext {
+	for _, ep := range ap.aTable {
+		for ; ep != nil; ep = ep.eNext {
 			if index == 0 {
 				return ep
 			}
@@ -120,7 +120,7 @@ func associndices(ap *Assoc, index int) *List {
 		return nil
 	}
 	lp := listalloc()
-	for i := 0; i < ep.eDim; i++ {
+	for i := range ep.eIndices {
 		insertlistlast(lp, &ep.eIndices[i])
 	}
 	return lp
@@ -135,7 +135,7 @@ func assoccmp(ap1, ap2 *Assoc) bool {
 		return true
 	}
 	size2 := uint32(ap2.aSize)
-	for _, ep1 := range ap1.aTable[:ap1.aSize] {
+	for _, ep1 := range ap1.aTable {
 		for ; ep1 != nil; ep1 = ep1.eNext {
 			hash := ep1.eHash
 			dim := ep1.eDim
@@ -160,10 +160,10 @@ func assoccmp(ap1, ap2 *Assoc) bool {
 func assoccopy(oldap *Assoc) *Assoc {
 	ap := assocalloc(oldap.aCount / CHAINLENGTH)
 	ap.aCount = oldap.aCount
-	for oldhi := 0; oldhi < oldap.aSize; oldhi++ {
-		for oldep := oldap.aTable[oldhi]; oldep != nil; oldep = oldep.eNext {
+	for _, oldep := range oldap.aTable {
+		for ; oldep != nil; oldep = oldep.eNext {
 			ep := &AssocElem{eDim: oldep.eDim, eHash: oldep.eHash, eIndices: make([]Value, oldep.eDim)}
-			for i := 0; i < ep.eDim; i++ {
+			for i := range ep.eIndices {
 				copyvalue(&oldep.eIndices[i], &ep.eIndices[i])
 			}
 			copyvalue(&oldep.eValue, &ep.eValue)
@@ -183,13 +183,13 @@ func resize(ap *Assoc, newsize int) {
 	}
 	newsize = int(nextPrime(uint64(newsize)))
 	newtable := make([]*AssocElem, newsize)
-	for i := 0; i < ap.aSize; i++ {
-		for ap.aTable[i] != nil {
-			ep := ap.aTable[i]
-			ap.aTable[i] = ep.eNext
+	for _, ep := range ap.aTable {
+		for ep != nil {
+			next := ep.eNext
 			newlist := &newtable[ep.eHash%uint32(newsize)]
 			ep.eNext = *newlist
 			*newlist = ep
+			ep = next
 		}
 	}
 	ap.aTable = newtable
@@ -199,27 +199,24 @@ func resize(ap *Assoc, newsize int) {
 // assocalloc returns a new association with a table of at least initsize
 // chains.
 func assocalloc(initsize int) *Assoc {
-	if initsize < MINHASHSIZE {
-		initsize = MINHASHSIZE
-	}
+	initsize = max(initsize, MINHASHSIZE)
 	return &Assoc{aSize: initsize, aTable: make([]*AssocElem, initsize)}
 }
 
 // assocprint prints an association with up to maxPrint elements.
 func assocprint(ap *Assoc, maxPrint int) {
-	plural := tern(ap.aCount == 1, "", "s")
 	if maxPrint <= 0 {
-		mathFmt("assoc (%d element%s)", ap.aCount, plural)
+		mathFmt("assoc (%d element%s)", ap.aCount, pluralSuffix(ap.aCount))
 		return
 	}
-	mathFmt("\n  assoc (%d element%s):\n", ap.aCount, plural)
-	for index := 0; index < maxPrint && index < ap.aCount; index++ {
+	mathFmt("\n  assoc (%d element%s):\n", ap.aCount, pluralSuffix(ap.aCount))
+	for index := range min(maxPrint, ap.aCount) {
 		ep := elemindex(ap, index)
 		if ep == nil {
 			continue
 		}
 		mathStr("  [")
-		for i := 0; i < ep.eDim; i++ {
+		for i := range ep.eIndices {
 			if i != 0 {
 				mathChr(',')
 			}
@@ -238,12 +235,12 @@ func assocprint(ap *Assoc, maxPrint int) {
 
 // compareindices reports whether two sets of indices are the same.
 func compareindices(v1, v2 []Value, dim int) bool {
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		if v1[i].vType != v2[i].vType {
 			return false
 		}
 	}
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		if comparevalue(&v1[i], &v2[i]) {
 			return false
 		}
@@ -253,12 +250,12 @@ func compareindices(v1, v2 []Value, dim int) bool {
 
 // compareindexptrs is compareindices for indices given by address.
 func compareindexptrs(v1 []Value, v2 []*Value, dim int) bool {
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		if v1[i].vType != v2[i].vType {
 			return false
 		}
 	}
-	for i := 0; i < dim; i++ {
+	for i := range dim {
 		if comparevalue(&v1[i], v2[i]) {
 			return false
 		}
