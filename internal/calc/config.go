@@ -245,6 +245,30 @@ func lookupName(set []NameType, val int) string {
 	return ""
 }
 
+// setTruth sets *b from a number (nonzero is true) or a truth string such
+// as "yes" or "off", for config(name).  Other types leave *b unchanged.
+func setTruth(vp *Value, b *bool, name string) {
+	switch vp.vType {
+	case V_NUM:
+		*b = !qiszero(vp.vNum())
+	case V_STR:
+		t := lookupLong(truth, vp.vStr().text())
+		if t < 0 {
+			mathError("Illegal truth value for %s", name)
+		}
+		*b = t != 0
+	}
+}
+
+// setLen sets *n from a non-negative 31-bit integer, for config(name).
+func setLen(vp *Value, n *int, name string) {
+	var ln int
+	if getlen(vp, &ln) != 0 {
+		mathError("Illegal value for %s", name)
+	}
+	*n = ln
+}
+
 // getlen: Check whether VALUE at vp is a LEN (32-bit signed integer) and if so,
 // copy that integer to lp.
 //
@@ -364,132 +388,39 @@ func setconfig(typ int, vp *Value) {
 		}
 		conf.redc2 = ln
 	case CONFIG_TILDE:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.tildeOk = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for tilde")
-			}
-			conf.tildeOk = temp != 0
-		}
+		setTruth(vp, &conf.tildeOk, "tilde")
 	case CONFIG_TILDE_SPACE:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.tildeSpace = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for tilde_space")
-			}
-			conf.tildeSpace = temp != 0
-		}
+		setTruth(vp, &conf.tildeSpace, "tilde_space")
 	case CONFIG_FRACTION_SPACE:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.fractionSpace = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for fraction_space")
-			}
-			conf.fractionSpace = temp != 0
-		}
+		setTruth(vp, &conf.fractionSpace, "fraction_space")
 	case CONFIG_COMPLEX_SPACE:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.complexSpace = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for complex_space")
-			}
-			conf.complexSpace = temp != 0
-		}
+		setTruth(vp, &conf.complexSpace, "complex_space")
 	case CONFIG_TAB:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.tabOk = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for tab")
-			}
-			conf.tabOk = temp != 0
-		}
+		setTruth(vp, &conf.tabOk, "tab")
 	case CONFIG_QUOMOD:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for quomod")
-		}
-		conf.quomod = ln
+		setLen(vp, &conf.quomod, "quomod")
 	case CONFIG_QUO:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for quo")
-		}
-		conf.quo = ln
+		setLen(vp, &conf.quo, "quo")
 	case CONFIG_MOD:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for mod")
-		}
-		conf.mod = ln
+		setLen(vp, &conf.mod, "mod")
 	case CONFIG_SQRT:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for sqrt")
-		}
-		conf.sqrt = ln
+		setLen(vp, &conf.sqrt, "sqrt")
 	case CONFIG_APPR:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for appr")
-		}
-		conf.appr = ln
+		setLen(vp, &conf.appr, "appr")
 	case CONFIG_CFAPPR:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for cfappr")
-		}
-		conf.cfappr = ln
+		setLen(vp, &conf.cfappr, "cfappr")
 	case CONFIG_CFSIM:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for cfsim")
-		}
-		conf.cfsim = ln
+		setLen(vp, &conf.cfsim, "cfsim")
 	case CONFIG_OUTROUND:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for outround")
-		}
-		conf.outround = ln
+		setLen(vp, &conf.outround, "outround")
 	case CONFIG_ROUND:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for round")
-		}
-		conf.round = ln
+		setLen(vp, &conf.round, "round")
 	case CONFIG_TRIGROUND:
-		if getlen(vp, &ln) != 0 {
-			mathError("Illegal value for triground")
-		}
-		conf.triground = ln
+		setLen(vp, &conf.triground, "triground")
 	case CONFIG_LEADZERO:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.leadzero = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for leadzero")
-			}
-			conf.leadzero = temp != 0
-		}
+		setTruth(vp, &conf.leadzero, "leadzero")
 	case CONFIG_FULLZERO:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.fullzero = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for fullzero")
-			}
-			conf.fullzero = temp != 0
-		}
+		setTruth(vp, &conf.fullzero, "fullzero")
 	case CONFIG_MAXSCAN:
 		if vp.vType != V_NUM {
 			mathError("Non-numeric for maxscancount")
@@ -529,16 +460,7 @@ func setconfig(typ int, vp *Value) {
 		}
 		conf.blkmaxprint = temp
 	case CONFIG_BLKVERBOSE:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.blkverbose = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for blkverbose")
-			}
-			conf.blkverbose = temp != 0
-		}
+		setTruth(vp, &conf.blkverbose, "blkverbose")
 	case CONFIG_BLKBASE:
 		if vp.vType != V_STR {
 			mathError("Non-string for blkbase")
@@ -588,16 +510,7 @@ func setconfig(typ int, vp *Value) {
 		}
 		conf.userDebug = temp
 	case CONFIG_VERBOSE_QUIT:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.verboseQuit = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for verbose_quit")
-			}
-			conf.verboseQuit = temp != 0
-		}
+		setTruth(vp, &conf.verboseQuit, "verbose_quit")
 	case CONFIG_CTRL_D:
 		if vp.vType != V_STR {
 			mathError("Non-string for ctrl_d")
@@ -624,27 +537,9 @@ func setconfig(typ int, vp *Value) {
 	case CONFIG_BASEB:
 		mathError("The baseb config parameter is read-only")
 	case CONFIG_REDECL_WARN:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.redeclWarn = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for redecl_warn")
-			}
-			conf.redeclWarn = temp != 0
-		}
+		setTruth(vp, &conf.redeclWarn, "redecl_warn")
 	case CONFIG_DUPVAR_WARN:
-		if vp.vType == V_NUM {
-			q = vp.vNum()
-			conf.dupvarWarn = !qiszero(q)
-		} else if vp.vType == V_STR {
-			temp = lookupLong(truth, vp.vStr().text())
-			if temp < 0 {
-				mathError("Illegal truth value for dupvar_warn")
-			}
-			conf.dupvarWarn = temp != 0
-		}
+		setTruth(vp, &conf.dupvarWarn, "dupvar_warn")
 	case CONFIG_HZ:
 		mathError("The clock tick rate config parameter is read-only")
 	default:

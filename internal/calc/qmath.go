@@ -88,8 +88,8 @@ func qqadd(q1 *Number, q2 *Number) *Number {
 		r.den = zmul(q1.den, q2.den)
 		return r
 	}
-	zquo(q2.den, d1, &vpd1, 0)
-	zquo(q1.den, d1, &upd1, 0)
+	vpd1 = zequo(q2.den, d1)
+	upd1 = zequo(q1.den, d1)
 	t1 = zmul(q1.num, vpd1)
 	t2 = zmul(q2.num, upd1)
 	temp = zadd(t1, t2)

@@ -371,131 +371,45 @@ func listcopy(oldlp *List) *List {
 }
 
 // listround: Round elements of a list to a specified number of decimal digits
+// listmap returns a new list whose elements are f applied to those of
+// oldlp; f writes its result to res.
+func listmap(oldlp *List, f func(v, res *Value)) *List {
+	lp := listalloc()
+	lp.lCount = oldlp.lCount
+	var prev *ListElem
+	for oldep := oldlp.lFirst; oldep != nil; oldep = oldep.eNext {
+		ep := elemalloc()
+		f(&oldep.eValue, &ep.eValue)
+		if prev == nil {
+			lp.lFirst = ep
+		} else {
+			prev.eNext = ep
+			ep.ePrev = prev
+		}
+		prev = ep
+	}
+	lp.lLast = prev
+	return lp
+}
+
 func listround(oldlp *List, v2 *Value, v3 *Value) *List {
-	var eq *ListElem
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	lp.lCount = oldlp.lCount
-	if oldep != nil {
-		ep := elemalloc()
-		lp.lFirst = ep
-		for {
-			roundvalue(&oldep.eValue, v2, v3, &ep.eValue)
-			oldep = oldep.eNext
-			if oldep == nil {
-				break
-			}
-			eq = elemalloc()
-			ep.eNext = eq
-			eq.ePrev = ep
-			ep = eq
-		}
-		lp.lLast = ep
-	}
-	return lp
+	return listmap(oldlp, func(v, res *Value) { roundvalue(v, v2, v3, res) })
 }
 
-// listbround: Round elements of a list to a specified number of binary digits
 func listbround(oldlp *List, v2 *Value, v3 *Value) *List {
-	var eq *ListElem
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	lp.lCount = oldlp.lCount
-	if oldep != nil {
-		ep := elemalloc()
-		lp.lFirst = ep
-		for {
-			broundvalue(&oldep.eValue, v2, v3, &ep.eValue)
-			oldep = oldep.eNext
-			if oldep == nil {
-				break
-			}
-			eq = elemalloc()
-			ep.eNext = eq
-			eq.ePrev = ep
-			ep = eq
-		}
-		lp.lLast = ep
-	}
-	return lp
+	return listmap(oldlp, func(v, res *Value) { broundvalue(v, v2, v3, res) })
 }
 
-// listappr: Approximate a list by approximating elements by multiples of v2,
-// type of rounding determined by v3.
 func listappr(oldlp *List, v2 *Value, v3 *Value) *List {
-	var eq *ListElem
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	lp.lCount = oldlp.lCount
-	if oldep != nil {
-		ep := elemalloc()
-		lp.lFirst = ep
-		for {
-			apprvalue(&oldep.eValue, v2, v3, &ep.eValue)
-			oldep = oldep.eNext
-			if oldep == nil {
-				break
-			}
-			eq = elemalloc()
-			ep.eNext = eq
-			eq.ePrev = ep
-			ep = eq
-		}
-		lp.lLast = ep
-	}
-	return lp
+	return listmap(oldlp, func(v, res *Value) { apprvalue(v, v2, v3, res) })
 }
 
-// listquo: Construct a list whose elements are integer quotients of the elements
-// of a specified list by a specified number.
 func listquo(oldlp *List, v2 *Value, v3 *Value) *List {
-	var eq *ListElem
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	lp.lCount = oldlp.lCount
-	if oldep != nil {
-		ep := elemalloc()
-		lp.lFirst = ep
-		for {
-			quovalue(&oldep.eValue, v2, v3, &ep.eValue)
-			oldep = oldep.eNext
-			if oldep == nil {
-				break
-			}
-			eq = elemalloc()
-			ep.eNext = eq
-			eq.ePrev = ep
-			ep = eq
-		}
-		lp.lLast = ep
-	}
-	return lp
+	return listmap(oldlp, func(v, res *Value) { quovalue(v, v2, v3, res) })
 }
 
-// listmod: Construct a list whose elements are the remainders after integral
-// division of the elements of a specified list by a specified number.
 func listmod(oldlp *List, v2 *Value, v3 *Value) *List {
-	var eq *ListElem
-	lp := listalloc()
-	oldep := oldlp.lFirst
-	lp.lCount = oldlp.lCount
-	if oldep != nil {
-		ep := elemalloc()
-		lp.lFirst = ep
-		for {
-			modvalue(&oldep.eValue, v2, v3, &ep.eValue)
-			oldep = oldep.eNext
-			if oldep == nil {
-				break
-			}
-			eq = elemalloc()
-			ep.eNext = eq
-			eq.ePrev = ep
-			ep = eq
-		}
-		lp.lLast = ep
-	}
-	return lp
+	return listmap(oldlp, func(v, res *Value) { modvalue(v, v2, v3, res) })
 }
 
 func listreverse(lp *List) {

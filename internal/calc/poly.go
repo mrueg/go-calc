@@ -80,13 +80,18 @@ func countlistitems(lp *List) int {
 }
 
 func addlistitems(lp *List, vres *Value) {
-	var ep *ListElem
+	// The sum is kept in a value of its own: addvalue may keep the
+	// address of its first argument, and passing vres would make every
+	// caller's result escape to the heap, not only list sums.
+	acc := new(Value)
+	*acc = *vres
+	defer func() { *vres = *acc }()
 	var tmp Value
-	for ep = lp.lFirst; ep != nil; ep = ep.eNext {
-		addvalue(vres, &ep.eValue, &tmp)
-		freevalue(vres)
-		*vres = tmp
-		if vres.vType < 0 {
+	for ep := lp.lFirst; ep != nil; ep = ep.eNext {
+		addvalue(acc, &ep.eValue, &tmp)
+		freevalue(acc)
+		*acc = tmp
+		if acc.vType < 0 {
 			return
 		}
 	}
